@@ -673,6 +673,224 @@ export function unionByLine(rects, vertical = false) {
   return lines;
 }
 
+/** Rally (RR-9729): letters turned less than this keep the straight underline. */
+const minTurnedLetterDegrees = 8;
+
+/** Rally (RR-9729): how far under the baseline a curved underline is drawn, per glyph box height. */
+const underlineGapPerLineHeight = 0.06;
+
+/**
+ * Rally (RR-9729): how far under the baseline a curved underline is drawn in a
+ * word with a descender, per the glyph box's depth under the baseline: under
+ * the tails, as a straight underline is.
+ */
+const underlineDepthUnderDescenders = 0.85;
+
+/**
+ * Rally (RR-9729): how far a curved highlight reaches past the word's first and
+ * last letters, per glyph box height. A page whose letters are drawn in its
+ * picture, under see-through SVG text (9781338747836), has ink a little past
+ * the SVG glyphs.
+ */
+const highlightMarginPerLineHeight = 0.1;
+
+/** Rally (RR-9729): whether a word has a letter reaching under the baseline. */
+export function hasDescender(text) {
+  return /[gjpqyQ]/.test(text);
+}
+
+/**
+ * Rally (RR-9729): the underline of a word set on a curve, one SVG `<text>` per
+ * glyph and the glyphs turned ("ribbit!" in 9781465411020), as straight pieces
+ * along the letters' baseline, a little below it: `[{ start, end }]` in
+ * viewport coordinates, in reading order, each piece meeting the next. Null for
+ * any other range: a word whose letters are not turned (a bouncing word) keeps
+ * RR-9728's one line under its lowest letters, which is right there.
+ */
+export function curvedWordUnderline(range) {
+  const letters = turnedWordLetters(range);
+  if (!letters) {
+    return null;
+  }
+  const lowered = hasDescender(range.toString());
+  return underlinePieces(
+    letters.map((letter) =>
+      lowered ? letter.underDescenders : letter.underline
+    )
+  );
+}
+
+/**
+ * Rally (RR-9729): the outline of a word set on a curve (see
+ * `curvedWordUnderline`), for its highlight: a band along its letters, their
+ * tops then their bottoms back, `[{ x, y }]` in viewport coordinates. Null for
+ * any other range, which keeps its boxes.
+ */
+export function curvedWordOutline(range) {
+  const letters = turnedWordLetters(range);
+  if (!letters) {
+    return null;
+  }
+  const margin = letters[0].height * highlightMarginPerLineHeight;
+  const top = joinedLine(
+    extendedEdges(
+      letters.map((letter) => letter.top),
+      margin
+    )
+  );
+  const bottom = joinedLine(
+    extendedEdges(
+      letters.map((letter) => letter.bottom),
+      margin
+    )
+  );
+  return top.concat(bottom.reverse());
+}
+
+/**
+ * Rally (RR-9729): `edges` with the first one's start moved back and the last
+ * one's end moved on, `by` along each edge.
+ */
+export function extendedEdges(edges, by) {
+  const moved = (from, to, distance) => {
+    const length = Math.hypot(to.x - from.x, to.y - from.y);
+    if (length === 0) {
+      return to;
+    }
+    return {
+      x: to.x + ((to.x - from.x) / length) * distance,
+      y: to.y + ((to.y - from.y) / length) * distance,
+    };
+  };
+  const result = edges.map((edge) => ({ start: edge.start, end: edge.end }));
+  const first = result[0];
+  const last = result[result.length - 1];
+  first.start = moved(first.end, first.start, by);
+  last.end = moved(last.start, last.end, by);
+  return result;
+}
+
+/**
+ * The letters of a word set on a curve, each `{ top, bottom, underline,
+ * degrees }` (edges `{ start, end }` on the screen); null unless every letter
+ * is SVG text and one of them is turned by `minTurnedLetterDegrees` or more.
+ */
+function turnedWordLetters(range) {
+  const parts = wordParts(range);
+  if (!parts || !partsAreLaidOutApart(parts, range.commonAncestorContainer)) {
+    return null;
+  }
+  const letters = [];
+  for (const part of parts) {
+    const letter = turnedLetter(part);
+    if (!letter) {
+      return null;
+    }
+    letters.push(letter);
+  }
+  return letters.some(
+    (letter) => Math.abs(letter.degrees) >= minTurnedLetterDegrees
+  )
+    ? letters
+    : null;
+}
+
+/**
+ * Rally (RR-9729): the points of a line through edges `[{ start, end }]`: the
+ * first edge's start, the points halfway between each edge's end and the next
+ * one's start, the last edge's end.
+ */
+export function joinedLine(edges) {
+  const points = [edges[0].start];
+  for (let i = 0; i < edges.length - 1; i++) {
+    const end = edges[i].end;
+    const next = edges[i + 1].start;
+    points.push({ x: (end.x + next.x) / 2, y: (end.y + next.y) / 2 });
+  }
+  points.push(edges[edges.length - 1].end);
+  return points;
+}
+
+/**
+ * Rally (RR-9729): the pieces of a curved underline through the letters'
+ * underline edges `[{ start, end }]`, along `joinedLine`.
+ */
+export function underlinePieces(edges) {
+  const points = joinedLine(edges);
+  const pieces = [];
+  for (let i = 0; i < points.length - 1; i++) {
+    pieces.push({ start: points[i], end: points[i + 1] });
+  }
+  return pieces;
+}
+
+/**
+ * The letters of an SVG `<text>` (`part` of its text node) on the screen,
+ * measured unturned in their own coordinates: `{ top, bottom, underline,
+ * underDescenders, height, degrees }`, each edge `{ start, end }` from the
+ * first letter's start to the last one's end, `height` the glyph box's on the
+ * screen; null outside SVG text. `top` and `bottom` are the glyph box's
+ * (`getExtentOfChar`), `underline` the baseline a little lowered,
+ * `underDescenders` the baseline lowered under the letters' tails. The letters
+ * are mapped to their `<svg>`'s box (`getCTM()`), then to the viewport through
+ * that box as drawn, so a page zoomed or scaled as a whole still lines up;
+ * WebKit's own boxes for the letters are upright ones.
+ */
+function turnedLetter({ node, start, end }) {
+  const element = node.parentElement;
+  if (
+    !element ||
+    typeof element.getStartPositionOfChar !== "function" ||
+    typeof element.getCTM !== "function" ||
+    element.firstChild !== node
+  ) {
+    return null;
+  }
+  const svg = element.ownerSVGElement;
+  const matrix = element.getCTM();
+  if (!svg || svg.ownerSVGElement || !matrix) {
+    return null;
+  }
+  let first, last, extent;
+  try {
+    first = element.getStartPositionOfChar(start);
+    last = element.getEndPositionOfChar(end - 1);
+    extent = element.getExtentOfChar(start);
+    for (let index = start + 1; index < end; index++) {
+      const next = element.getExtentOfChar(index);
+      const top = Math.min(extent.y, next.y);
+      const bottom = Math.max(extent.y + extent.height, next.y + next.height);
+      extent = { y: top, height: bottom - top };
+    }
+  } catch (error) {
+    return null;
+  }
+  const drawn = svg.getBoundingClientRect();
+  const scaleX = svg.clientWidth > 0 ? drawn.width / svg.clientWidth : 1;
+  const scaleY = svg.clientHeight > 0 ? drawn.height / svg.clientHeight : 1;
+  const map = (x, y) => ({
+    x: drawn.left + scaleX * (matrix.a * x + matrix.c * y + matrix.e),
+    y: drawn.top + scaleY * (matrix.b * x + matrix.d * y + matrix.f),
+  });
+  const edge = (y) => ({ start: map(first.x, y), end: map(last.x, y) });
+  const bottom = extent.y + extent.height;
+  const top = edge(extent.y);
+  const bottomEdge = edge(bottom);
+  return {
+    top,
+    bottom: bottomEdge,
+    underline: edge(first.y + extent.height * underlineGapPerLineHeight),
+    underDescenders: edge(
+      first.y + Math.max(0, bottom - first.y) * underlineDepthUnderDescenders
+    ),
+    height: Math.hypot(
+      bottomEdge.start.x - top.start.x,
+      bottomEdge.start.y - top.start.y
+    ),
+    degrees: (Math.atan2(matrix.b, matrix.a) * 180) / Math.PI,
+  };
+}
+
 function isVertical(node) {
   const element = node.parentElement;
   const mode = element ? getComputedStyle(element).writingMode || "" : "";
