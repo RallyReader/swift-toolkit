@@ -5,11 +5,18 @@
 //
 
 import {
+  curvedWordOutline,
+  curvedWordUnderline,
   getClientRectsNoOverlap,
   rangeBoundingRect,
   rectContainsPoint,
   toNativeRect,
 } from "./rect";
+
+/** Rally (RR-9729): a curved underline's thickness: the templates' line, 4 px. */
+const curvedUnderlineThickness = 4;
+/** Rally (RR-9729): how far each piece of a curved underline overlaps the next. */
+const curvedUnderlineOverlap = 1;
 import {
   detachVirtualColumns,
   log,
@@ -1499,7 +1506,133 @@ export function DecorationGroup(groupId, groupName) {
 
     log(`style layout: ${style.layout}`);
     try {
-      if (style.layout === "boxes") {
+      // Rally (RR-9729): an underline under a word set on a curve follows the
+      // curve, one turned piece per letter (`curvedWordUnderline`).
+      const curve =
+        style.layout === "boxes" &&
+        !displayRect &&
+        !ocrLayout &&
+        /underline/.test(item.decoration.style)
+          ? curvedWordUnderline(item.range)
+          : null;
+      // Rally (RR-9729): a highlight over such a word follows the curve too:
+      // one box over the word, clipped to a band along its letters. One shape,
+      // so a see-through highlight has no darker seams.
+      const outline =
+        !curve &&
+        style.layout === "boxes" &&
+        !displayRect &&
+        !ocrLayout &&
+        /highlight/.test(item.decoration.style)
+          ? curvedWordOutline(item.range)
+          : null;
+      if (outline) {
+        const left = Math.min(...outline.map((point) => point.x));
+        const top = Math.min(...outline.map((point) => point.y));
+        const right = Math.max(...outline.map((point) => point.x));
+        const bottom = Math.max(...outline.map((point) => point.y));
+        const shape = elementTemplate.cloneNode(true);
+        shape.style.setProperty("pointer-events", "none");
+        positionElement(
+          shape,
+          { left, top, width: right - left, height: bottom - top },
+          boundingRect,
+          false
+        );
+        shape.style.margin = "0";
+        shape.style.padding = "0";
+        shape.style.borderRadius = "0";
+        const polygon = `polygon(${outline
+          .map((point) => `${point.x - left}px ${point.y - top}px`)
+          .join(", ")})`;
+        shape.style.clipPath = polygon;
+        shape.style.webkitClipPath = polygon;
+        itemContainer.append(shape);
+      } else if (curve) {
+        // An animated underline (the shake, the moving one) moves as one line,
+        // along the word's own direction (its first point to its last): the
+        // template's animation goes on a group holding the pieces, turned that
+        // way, and the pieces are only turned. Pieces animated one by one came
+        // apart; the whole line moved sideways cut into the curve's steep end.
+        const first = curve[0].start;
+        const last = curve[curve.length - 1].end;
+        const direction = Math.atan2(last.y - first.y, last.x - first.x);
+        const frame = document.createElement("div");
+        const group = document.createElement("div");
+        for (const element of [frame, group]) {
+          // Sized like the page's area: WebKit paints nothing of a zero-size
+          // animated group's pieces in that `contain: paint` area.
+          element.style.position = "absolute";
+          element.style.left = "0";
+          element.style.top = "0";
+          element.style.width = "100%";
+          element.style.height = "100%";
+          element.style.setProperty("pointer-events", "none");
+        }
+        frame.style.transformOrigin = "0 0";
+        frame.style.transform = `rotate(${direction}rad)`;
+        const sample = elementTemplate.cloneNode(true);
+        document.body.appendChild(sample);
+        const animation = window.getComputedStyle(sample);
+        if (animation.animationName && animation.animationName !== "none") {
+          for (const property of [
+            "animationName",
+            "animationDuration",
+            "animationTimingFunction",
+            "animationDelay",
+            "animationIterationCount",
+            "animationDirection",
+            "animationFillMode",
+          ]) {
+            group.style[property] = animation[property];
+          }
+        }
+        document.body.removeChild(sample);
+        frame.append(group);
+        itemContainer.append(frame);
+        // Points of the page's area into the turned frame.
+        const cos = Math.cos(-direction);
+        const sin = Math.sin(-direction);
+        for (const piece of curve) {
+          const dx = piece.end.x - piece.start.x;
+          const dy = piece.end.y - piece.start.y;
+          const length = Math.hypot(dx, dy);
+          if (length === 0) {
+            continue;
+          }
+          // Each piece a little longer, so the turns leave no gap; drawn just
+          // below the letters' edge (on the right of the reading direction).
+          const width = length + 2 * curvedUnderlineOverlap;
+          const centerX =
+            (piece.start.x + piece.end.x) / 2 -
+            (dy / length) * (curvedUnderlineThickness / 2) +
+            xOffset;
+          const centerY =
+            (piece.start.y + piece.end.y) / 2 +
+            (dx / length) * (curvedUnderlineThickness / 2) +
+            yOffset;
+          const turnedX = centerX * cos - centerY * sin;
+          const turnedY = centerX * sin + centerY * cos;
+          const line = elementTemplate.cloneNode(true);
+          line.style.setProperty("pointer-events", "none");
+          positionElement(
+            line,
+            {
+              left: turnedX - xOffset - width / 2,
+              top: turnedY - yOffset - curvedUnderlineThickness / 2,
+              width,
+              height: curvedUnderlineThickness,
+            },
+            boundingRect,
+            false
+          );
+          line.style.margin = "0";
+          line.style.animation = "none";
+          line.style.transformOrigin = "center";
+          line.style.transform = `rotate(${Math.atan2(dy, dx) - direction}rad)`;
+          group.append(line);
+        }
+      } else if (style.layout === "boxes") {
         let doNotMergeHorizontallyAlignedRects = true;
         let clientRects = displayRect
           ? [displayRect]
