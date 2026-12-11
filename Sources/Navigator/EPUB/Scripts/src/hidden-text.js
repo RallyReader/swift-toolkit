@@ -115,3 +115,89 @@ export function hiddenLinesLayout({ widest, available }) {
   }
   return { nowrap: true, scale: available / widest };
 }
+
+// Rally (RR-9948): text clipped away, for screen readers only. Books hide a
+// heading the page shows as a picture ("Sleepless", 9781546126126: each
+// chapter opens with `<h1 class="visually-hidden">CHAPTER ONE: MICKEY
+// PRIMA</h1>` over the chapter's title image) with the usual screen-reader-only
+// rules: `position: absolute; width: 1px; height: 1px; overflow: hidden;
+// clip: rect(0, 0, 0, 0); white-space: nowrap`. The text keeps a box on the
+// page (1 px at the top of it), so "Start on this page" started on its first
+// word, and read-aloud underlined each of its words where WebKit lays them
+// out: a line under the title image, then a word past the page's edge that
+// turned the page. Such text is not read aloud: it has no place on the page
+// (no rect, as a page number has none), and the reader skips it.
+//
+// Unlike text that draws nothing (`drawsNoText`) and is laid over the words
+// printed in a picture, it has nowhere on the page to be marked.
+
+/**
+ * Whether an element with these computed styles clips its text away: nothing
+ * of it can be seen, wherever it is laid out.
+ *
+ * `position`, `clip`, `clipPath` and `overflow` are the element's computed
+ * values; `width` and `height` its border box (page px).
+ */
+export function clipsTextAway({
+  position,
+  clip,
+  clipPath,
+  overflow,
+  width,
+  height,
+}) {
+  // `clip` applies to absolutely positioned elements only.
+  if (
+    (position === "absolute" || position === "fixed") &&
+    clipsToNothing(clip)
+  ) {
+    return true;
+  }
+  if (insetsToNothing(clipPath)) {
+    return true;
+  }
+  // The older form: a box of a pixel or less that hides what overflows it.
+  const hidesOverflow = /\b(hidden|clip)\b/.test(overflow || "");
+  return hidesOverflow && (width <= 1 || height <= 1);
+}
+
+/** Whether a computed `clip` ("rect(0px, 0px, 0px, 0px)") leaves no area. */
+function clipsToNothing(clip) {
+  const match = /^rect\(([^)]*)\)$/.exec((clip || "").trim());
+  if (!match) {
+    return false; // "auto"
+  }
+  const values = match[1]
+    .split(/[\s,]+/)
+    .filter((part) => part.length > 0)
+    .map((part) => (part === "auto" ? null : parseFloat(part)));
+  if (values.length !== 4) {
+    return false;
+  }
+  const [top, right, bottom, left] = values;
+  const noWidth = right !== null && left !== null && right <= left;
+  const noHeight = top !== null && bottom !== null && bottom <= top;
+  return noWidth || noHeight;
+}
+
+/**
+ * Whether a computed `clip-path` is an inset that meets itself: "inset(50%)"
+ * (the modern screen-reader-only rule) or more, on either axis.
+ */
+function insetsToNothing(clipPath) {
+  const match = /^inset\(([^)]*)\)$/.exec((clipPath || "").trim());
+  if (!match) {
+    return false;
+  }
+  // Only percentages say how much of the box is left: "inset(50%)",
+  // "inset(50% 0)". A length or a "round" corner leaves it unknown.
+  const parts = match[1]
+    .split(/\s+round\s+/)[0]
+    .trim()
+    .split(/\s+/);
+  if (!parts.every((part) => /^-?[\d.]+%$/.test(part))) {
+    return false;
+  }
+  const [top, right = top, bottom = top, left = right] = parts.map(parseFloat);
+  return top + bottom >= 100 || left + right >= 100;
+}

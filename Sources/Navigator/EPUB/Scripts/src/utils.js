@@ -15,6 +15,7 @@ import {
 import { getClientRectsNoOverlap, toNativeRect } from "./rect";
 import { isZeroWidthOnly, wordSpans } from "./word-spans";
 import { displayTypeRect, wordRect } from "./display-type";
+import { clipsTextAway } from "./hidden-text";
 
 /**
  * Least Recently Used Cache with a limit wraping a Map object
@@ -1181,6 +1182,33 @@ export function rangeFromLocator(locator) {
   return null;
 }
 
+/**
+ * Rally (RR-9948): whether `node` is in text clipped away for screen readers
+ * only (`clipsTextAway`, hidden-text.js): it, or an element around it, shows
+ * none of it. Such text is never a page's first word, nor marked.
+ */
+export function isInClippedAwayText(node) {
+  let element = node.nodeType === Node.ELEMENT_NODE ? node : node.parentElement;
+  while (element && element !== document.body) {
+    const style = getComputedStyle(element);
+    const box = element.getBoundingClientRect();
+    if (
+      clipsTextAway({
+        position: style.position,
+        clip: style.clip,
+        clipPath: style.clipPath || style.webkitClipPath,
+        overflow: style.overflow,
+        width: box.width,
+        height: box.height,
+      })
+    ) {
+      return true;
+    }
+    element = element.parentElement;
+  }
+  return false;
+}
+
 export function getFirstVisibleWordText() {
   const range = document.createRange();
   const nodeIterator = document.createNodeIterator(
@@ -1188,8 +1216,8 @@ export function getFirstVisibleWordText() {
     NodeFilter.SHOW_TEXT,
     {
       acceptNode: function (node) {
-        // Only accept text nodes that are not empty
-        if (node.nodeValue.trim().length > 0) {
+        // Only accept text nodes that are not empty, and can be seen (RR-9948)
+        if (node.nodeValue.trim().length > 0 && !isInClippedAwayText(node)) {
           range.selectNodeContents(node);
           const rect = range.getBoundingClientRect();
 
@@ -1250,7 +1278,7 @@ export function getFirstVisibleWordTextOnSide(side) {
     NodeFilter.SHOW_TEXT,
     {
       acceptNode: function (node) {
-        if (node.nodeValue.trim().length > 0) {
+        if (node.nodeValue.trim().length > 0 && !isInClippedAwayText(node)) {
           range.selectNodeContents(node);
           const rect = range.getBoundingClientRect();
           if (

@@ -249,3 +249,44 @@ describe("a chapter's last page on the left of two", () => {
     expect(getLastVisibleWordText().text.highlight).toBe("\u200B");
   });
 });
+
+// Rally (RR-9948): a chapter whose heading is clipped away for screen readers only, over the
+// chapter's title image ("Sleepless", 9781546126126). The heading keeps a box at the top of the
+// page, so "Start on this page" started on "CHAPTER", a word nobody sees.
+describe("a heading clipped away for screen readers only", () => {
+  const visuallyHidden =
+    "position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; " +
+    "overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0;";
+
+  function showChapter(headingStyle) {
+    document.body.innerHTML =
+      `<h1 style="${headingStyle}">CHAPTER ONE: MICKEY PRIMA</h1>` +
+      `<p>The cold mist machine sends a moist cloud up.</p>`;
+    // The heading's text is laid out on one line from the page's top left, the paragraph below it.
+    Range.prototype.getBoundingClientRect = function () {
+      const inHeading = this.startContainer.parentElement.tagName === "H1";
+      const start = this.startOffset;
+      const end =
+        this.endContainer === this.startContainer
+          ? this.endOffset
+          : this.startContainer.nodeValue.length;
+      const left = start * characterWidth;
+      const right = Math.max(left, end * characterWidth);
+      const top = inHeading ? 0 : 40;
+      return { ...box(left, right), top, bottom: top + 20, y: top };
+    };
+  }
+
+  test("the page's first word is the first one shown", () => {
+    showChapter(visuallyHidden);
+
+    expect(getFirstVisibleWordText().text.highlight).toBe("The");
+    expect(getFirstVisibleWordTextOnSide("left").text.highlight).toBe("The");
+  });
+
+  test("a heading that shows is still the page's first word", () => {
+    showChapter("");
+
+    expect(getFirstVisibleWordText().text.highlight).toBe("CHAPTER");
+  });
+});

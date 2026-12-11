@@ -11,6 +11,7 @@
 
 import {
   MAX_FONT_OVERFLOW,
+  clipsTextAway,
   drawsNoText,
   hiddenLinesLayout,
   isTransparent,
@@ -190,5 +191,100 @@ describe("how far the lines reach, against their box", () => {
         direction: "rtl",
       })
     ).toEqual({ widest: 260, available: 250 });
+  });
+});
+
+// RR-9948: text clipped away for screen readers only is not read aloud.
+describe("which text is clipped away", () => {
+  const shown = {
+    position: "static",
+    clip: "auto",
+    clipPath: "none",
+    overflow: "visible",
+    width: 300,
+    height: 20,
+  };
+
+  test("the visually-hidden rules ('Sleepless', 9781546126126: each chapter's <h1>)", () => {
+    expect(
+      clipsTextAway({
+        position: "absolute",
+        clip: "rect(0px, 0px, 0px, 0px)",
+        clipPath: "none",
+        overflow: "hidden",
+        width: 1,
+        height: 1,
+      })
+    ).toBe(true);
+  });
+
+  test("clip: rect(0 0 0 0) alone, on an absolutely positioned element", () => {
+    expect(
+      clipsTextAway({
+        ...shown,
+        position: "absolute",
+        clip: "rect(0px 0px 0px 0px)",
+      })
+    ).toBe(true);
+    expect(
+      clipsTextAway({
+        ...shown,
+        position: "fixed",
+        clip: "rect(1px, 1px, 1px, 1px)",
+      })
+    ).toBe(true);
+  });
+
+  test("clip is ignored on an element that is not absolutely positioned (as CSS does)", () => {
+    expect(clipsTextAway({ ...shown, clip: "rect(0px, 0px, 0px, 0px)" })).toBe(
+      false
+    );
+  });
+
+  test("a clip that leaves an area shows its text", () => {
+    expect(
+      clipsTextAway({
+        ...shown,
+        position: "absolute",
+        clip: "rect(0px, 200px, 40px, 0px)",
+      })
+    ).toBe(false);
+    expect(
+      clipsTextAway({
+        ...shown,
+        position: "absolute",
+        clip: "rect(auto, auto, auto, auto)",
+      })
+    ).toBe(false);
+  });
+
+  test("clip-path: inset(50%), the modern rule, and wider", () => {
+    expect(clipsTextAway({ ...shown, clipPath: "inset(50%)" })).toBe(true);
+    expect(clipsTextAway({ ...shown, clipPath: "inset(100%)" })).toBe(true);
+    expect(clipsTextAway({ ...shown, clipPath: "inset(0% 50%)" })).toBe(true);
+  });
+
+  test("a clip-path that leaves an area, or whose area is not known, shows its text", () => {
+    expect(clipsTextAway({ ...shown, clipPath: "inset(10%)" })).toBe(false);
+    expect(clipsTextAway({ ...shown, clipPath: "inset(10px)" })).toBe(false);
+    expect(clipsTextAway({ ...shown, clipPath: "circle(50%)" })).toBe(false);
+  });
+
+  test("a box of a pixel that hides what overflows it", () => {
+    expect(
+      clipsTextAway({ ...shown, overflow: "hidden", width: 1, height: 1 })
+    ).toBe(true);
+    expect(
+      clipsTextAway({ ...shown, overflow: "clip", width: 300, height: 0 })
+    ).toBe(true);
+  });
+
+  test("a small box whose text overflows it, shown", () => {
+    expect(clipsTextAway({ ...shown, width: 1, height: 1 })).toBe(false);
+  });
+
+  test("text shown in its box, or drawn transparent over a picture (RR-9323)", () => {
+    expect(clipsTextAway(shown)).toBe(false);
+    expect(clipsTextAway({ ...shown, overflow: "hidden" })).toBe(false);
   });
 });
