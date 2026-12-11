@@ -24,6 +24,7 @@ import {
   rangeFromLocator,
   getOCRCorrectedRect,
   getAllOCRCorrectedRects,
+  isInClippedAwayText,
 } from "./utils";
 import {
   continuesOnTheSameLine,
@@ -1209,6 +1210,16 @@ export function DecorationGroup(groupId, groupName) {
       );
     } catch (error) {
       logErrorMessage(`Error calculating page index: ${error.message}`);
+      postMessageWithInvalidRect();
+      return;
+    }
+
+    // Rally (RR-9948): text clipped away for screen readers only has no
+    // place on the page: read-aloud skips it, as it skips a page number.
+    if (isInClippedAwayText(item.range.startContainer)) {
+      log(
+        `CLIPPED TEXT :: not marked: ${item.decoration.locator.text.highlight}`
+      );
       postMessageWithInvalidRect();
       return;
     }
