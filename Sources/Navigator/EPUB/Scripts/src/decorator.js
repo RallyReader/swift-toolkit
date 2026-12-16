@@ -988,6 +988,25 @@ export function DecorationGroup(groupId, groupName) {
       return;
     }
 
+    // Rally (RR-9948, RR-2905, RR-4607): unread text is not marked here
+    // either. The app lays a word out here, not in `layoutEnhanced`, when the
+    // text before it ends in a dash ("Part One—The Beginning"), and the read
+    // and skipped words of a reflowable resource always.
+    if (isInUnreadText(item.range.startContainer)) {
+      log(
+        `UNREAD TEXT :: not marked: ${item.decoration.locator.text.highlight}`
+      );
+      if (postMessage) {
+        webkit.messageHandlers.decorationRect.postMessage({
+          id: item.decoration.id,
+          group: groupName,
+          rect: { left: 0, top: 0, width: 0, height: 0 },
+          ocrLayout: false,
+        });
+      }
+      return;
+    }
+
     let itemContainer = document.createElement("div");
     itemContainer.id = item.id;
     itemContainer.dataset.style = item.decoration.style;

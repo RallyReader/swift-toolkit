@@ -63,12 +63,26 @@ export function getCurrentSelectionLazy() {
   if (!selection) {
     return null;
   }
-  const highlight = selection.toString() ?? "";
+  const highlight = bookTextOfSelection(selection);
   const before = "";
   const after = "";
   const text = { highlight, before, after };
   const rect = getSelectionRect();
   return { href, text, rect };
+}
+
+/**
+ * Rally (RR-2902): the selected words as the book holds them, as
+ * `getCurrentSelectionText` takes them. The navigator keeps this lazy
+ * selection until the full one arrives, which can take long in a big chapter
+ * on a slow device: "Start Here" tapped meanwhile looked for the text as drawn
+ * ("WHEN" in `text-transform: uppercase`), which the book does not hold.
+ */
+export function bookTextOfSelection(selection) {
+  if (selection.rangeCount !== 1 || selection.isCollapsed) {
+    return selection.toString() ?? "";
+  }
+  return textRangeOfSelection(selection.getRangeAt(0)).toString();
 }
 
 function getSelectionRect() {

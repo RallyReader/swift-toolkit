@@ -85,3 +85,43 @@ test("a repeated word keeps the context of the selected occurrence", () => {
     after: ", green",
   });
 });
+
+// Rally (RR-2902): the selection the navigator gets first, before its context
+// (`getCurrentSelectionLazy`), gives the book's text too. WebKit's selection
+// text is the text as drawn: "WHEN" in `text-transform: uppercase`, which the
+// book does not hold, so "Start Here" tapped before the full selection arrived
+// started at the chapter's start. jsdom draws nothing, so the selection here
+// answers as WebKit's does.
+describe("bookTextOfSelection", () => {
+  const { bookTextOfSelection } = require("../src/selection");
+
+  function selectionOf(range, drawnText) {
+    return {
+      rangeCount: 1,
+      isCollapsed: range.collapsed,
+      getRangeAt: () => range,
+      toString: () => drawnText,
+    };
+  }
+
+  test("is the selected range's text, not the text as drawn", () => {
+    document.body.innerHTML =
+      '<p><span style="text-transform: uppercase">When Polycarp </span>was a boy.</p>';
+    const text = document.querySelector("span").firstChild;
+    const range = document.createRange();
+    range.setStart(text, 0);
+    range.setEnd(text, 4);
+
+    expect(bookTextOfSelection(selectionOf(range, "WHEN"))).toBe("When");
+  });
+
+  test("is empty when nothing is selected", () => {
+    expect(
+      bookTextOfSelection({
+        rangeCount: 0,
+        isCollapsed: true,
+        toString: () => "",
+      })
+    ).toBe("");
+  });
+});
