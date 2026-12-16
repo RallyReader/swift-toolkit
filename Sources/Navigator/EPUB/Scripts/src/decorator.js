@@ -9,8 +9,10 @@ import {
   curvedWordUnderline,
   getClientRectsNoOverlap,
   rangeBoundingRect,
+  rangeClientRects,
   rectContainsPoint,
   toNativeRect,
+  unionByLine,
 } from "./rect";
 
 /** Rally (RR-9729): a curved underline's thickness: the templates' line, 4 px. */
@@ -24,7 +26,8 @@ import {
   rangeFromLocator,
   getOCRCorrectedRect,
   getAllOCRCorrectedRects,
-  isInClippedAwayText,
+  isHiddenText,
+  isInUnreadText,
 } from "./utils";
 import {
   continuesOnTheSameLine,
@@ -34,7 +37,11 @@ import {
   pageNumberIsolation,
 } from "./page-number";
 import { keepsNewlines } from "./line-breaks";
-import { drawsNoText, hiddenLinesLayout, lineExtent } from "./hidden-text";
+import {
+  hiddenLinesLayout,
+  justifiesItsLastLine,
+  lineExtent,
+} from "./hidden-text";
 import {
   joinsAcrossUndrawnWhitespace,
   needsSpaceBetween,
@@ -122,10 +129,10 @@ export function registerTemplates(newStyles) {
   // After the text preparation, whose `innerHTML` rewrites replace the
   // elements: the styles go on the ones the page keeps.
   if (window.readium && window.readium.isFixedLayout) {
-    layHiddenTextOnItsLines();
+    layOutHiddenText();
     // A web font that arrives later changes the widths: measure again then.
     if (document.fonts && document.fonts.status === "loading") {
-      document.fonts.ready.then(layHiddenTextOnItsLines);
+      document.fonts.ready.then(layOutHiddenText);
     }
   }
 
@@ -228,6 +235,16 @@ function prepareTextForSpacing() {
 }
 
 /**
+ * Rally: lays the hidden text of a fixed layout out where the page prints the
+ * text it stands for (hidden-text.js): lines the book breaks with <br>
+ * (RR-9323), and lines set to fill their box (RR-5221).
+ */
+function layOutHiddenText() {
+  layHiddenTextOnItsLines();
+  justifyHiddenLinesOverTheirBoxes();
+}
+
+/**
  * The inline styles `layHiddenTextOnItsLines` changed, by element, as the book
  * had them, so a second pass starts from the book's layout.
  */
@@ -276,26 +293,10 @@ function layHiddenTextOnItsLines() {
 
     const measures = hidden.map((block) => {
       const style = getComputedStyle(block);
-      // The box's own fractional edges, as the text's rects are measured:
-      // `clientWidth` rounds down, and a box as wide as its text (positioned,
-      // no width) came out a fraction of a px too narrow for it.
-      const box = block.getBoundingClientRect();
       const range = document.createRange();
       range.selectNodeContents(block);
       const bounds = rangeBoundingRect(range);
-      const extent = lineExtent({
-        textLeft: bounds.left,
-        textRight: bounds.right,
-        boxLeft:
-          box.left +
-          (parseFloat(style.paddingLeft) || 0) +
-          (parseFloat(style.borderLeftWidth) || 0),
-        boxRight:
-          box.right -
-          (parseFloat(style.paddingRight) || 0) -
-          (parseFloat(style.borderRightWidth) || 0),
-        direction: style.direction,
-      });
+      const extent = textExtent(block, style, bounds);
       const layout = hiddenLinesLayout(extent);
       // "normal" has no px value: the lines' own height, now one per <br>.
       const lines = block.getElementsByTagName("br").length + 1;
@@ -332,6 +333,100 @@ function layHiddenTextOnItsLines() {
   }
 }
 
+/**
+ * How wide `block`'s text (`bounds`, page px) is against its content box, as
+ * `lineExtent` (hidden-text.js) takes them. `style` is the block's computed
+ * style.
+ */
+function textExtent(block, style, bounds) {
+  // The box's own fractional edges, as the text's rects are measured:
+  // `clientWidth` rounds down, and a box as wide as its text (positioned,
+  // no width) came out a fraction of a px too narrow for it.
+  const box = block.getBoundingClientRect();
+  return lineExtent({
+    textLeft: bounds.left,
+    textRight: bounds.right,
+    boxLeft:
+      box.left +
+      (parseFloat(style.paddingLeft) || 0) +
+      (parseFloat(style.borderLeftWidth) || 0),
+    boxRight:
+      box.right -
+      (parseFloat(style.paddingRight) || 0) -
+      (parseFloat(style.borderRightWidth) || 0),
+    direction: style.direction,
+  });
+}
+
+/**
+ * The inline `text-align-last` of the blocks `justifyHiddenLinesOverTheirBoxes`
+ * justified, as the book had it.
+ */
+const justifiedLineInlineStyles = new Map();
+
+/**
+ * Rally (RR-5221): justifies the line of a hidden, justified block of one line
+ * that the book positions on the page itself, when it comes out narrower than
+ * its box (hidden-text.js, `justifiesItsLastLine`): its words spread over the
+ * box, as the printed line's do. Fixed layouts only; text that shows is left
+ * alone, as it is drawn where it is laid out.
+ *
+ * Every block is measured before the first one changes.
+ */
+function justifyHiddenLinesOverTheirBoxes() {
+  try {
+    justifiedLineInlineStyles.forEach((original, block) => {
+      restoreInlineStyle(block, "text-align-last", original);
+    });
+    justifiedLineInlineStyles.clear();
+
+    const blocks = Array.from(document.body.querySelectorAll("*")).filter(
+      (element) => {
+        if (element.textContent.trim().length === 0) {
+          return false;
+        }
+        const style = getComputedStyle(element);
+        return (
+          (style.position === "absolute" || style.position === "fixed") &&
+          style.textAlign === "justify" &&
+          style.textAlignLast === "auto" &&
+          isHiddenText(element)
+        );
+      }
+    );
+    const justified = blocks.filter((block) => {
+      const range = document.createRange();
+      range.selectNodeContents(block);
+      const rects = rangeClientRects(range).filter((rect) => rect.width > 0);
+      const style = getComputedStyle(block);
+      const extent = textExtent(block, style, rangeBoundingRect(range));
+      // "normal" is 0.
+      const wordSpacing = parseFloat(style.wordSpacing) || 0;
+      const justifies = justifiesItsLastLine({
+        lines: unionByLine(rects).length,
+        wordSpacing,
+        ...extent,
+      });
+      log(
+        `HIDDEN LINE :: ${JSON.stringify({
+          ...extent,
+          wordSpacing,
+        })}: justify ${justifies}`
+      );
+      return justifies;
+    });
+    justified.forEach((block) => {
+      justifiedLineInlineStyles.set(
+        block,
+        inlineStyle(block, "text-align-last")
+      );
+      block.style.setProperty("text-align-last", "justify", "important");
+    });
+  } catch (error) {
+    logErrorMessage(`Hidden justified lines: ${error.message}`);
+  }
+}
+
 function restoreHiddenTextStyles() {
   hiddenTextInlineStyles.forEach((original, block) => {
     restoreInlineStyle(block, "white-space", original.whiteSpace);
@@ -363,20 +458,6 @@ function blockAround(node) {
     element = element.parentElement;
   }
   return null;
-}
-
-/** Whether the text of `element` draws nothing (hidden-text.js). */
-function isHiddenText(element) {
-  const opacities = [];
-  for (let node = element; node; node = node.parentElement) {
-    opacities.push(getComputedStyle(node).opacity);
-  }
-  const style = getComputedStyle(element);
-  return drawsNoText({
-    opacities,
-    color: style.color,
-    textFillColor: style.webkitTextFillColor,
-  });
 }
 
 /**
@@ -907,6 +988,25 @@ export function DecorationGroup(groupId, groupName) {
       return;
     }
 
+    // Rally (RR-9948, RR-2905, RR-4607): unread text is not marked here
+    // either. The app lays a word out here, not in `layoutEnhanced`, when the
+    // text before it ends in a dash ("Part One—The Beginning"), and the read
+    // and skipped words of a reflowable resource always.
+    if (isInUnreadText(item.range.startContainer)) {
+      log(
+        `UNREAD TEXT :: not marked: ${item.decoration.locator.text.highlight}`
+      );
+      if (postMessage) {
+        webkit.messageHandlers.decorationRect.postMessage({
+          id: item.decoration.id,
+          group: groupName,
+          rect: { left: 0, top: 0, width: 0, height: 0 },
+          ocrLayout: false,
+        });
+      }
+      return;
+    }
+
     let itemContainer = document.createElement("div");
     itemContainer.id = item.id;
     itemContainer.dataset.style = item.decoration.style;
@@ -1216,9 +1316,11 @@ export function DecorationGroup(groupId, groupName) {
 
     // Rally (RR-9948): text clipped away for screen readers only has no
     // place on the page: read-aloud skips it, as it skips a page number.
-    if (isInClippedAwayText(item.range.startContainer)) {
+    // Rally (RR-2905, RR-4607): so do letters drawn as ornaments, and text
+    // drawing nothing in a reflowable resource.
+    if (isInUnreadText(item.range.startContainer)) {
       log(
-        `CLIPPED TEXT :: not marked: ${item.decoration.locator.text.highlight}`
+        `UNREAD TEXT :: not marked: ${item.decoration.locator.text.highlight}`
       );
       postMessageWithInvalidRect();
       return;

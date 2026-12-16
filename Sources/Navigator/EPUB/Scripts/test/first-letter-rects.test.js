@@ -123,6 +123,18 @@ beforeEach(() => {
         height: 102,
       });
     }
+    if (
+      this.style.fontSize === "48px" &&
+      this.closest('[aria-hidden="true"]')
+    ) {
+      // The span standing in for a raised first letter on a copy (RR-1890).
+      return box({
+        left: copyOffset.x,
+        top: copyOffset.y - 30,
+        width: 10,
+        height: 66,
+      });
+    }
     const isCopy = this.getAttribute("aria-hidden") === "true";
     return box({
       left: isCopy ? copyOffset.x : 0,
@@ -189,7 +201,8 @@ describe("before iOS 27, a word in a drop cap's text", () => {
   test("is measured on a copy of its paragraph, at its place on the page", () => {
     document.body.innerHTML = '<p class="drop">My name is Mindy Kim.</p>';
     expect(rect.rangeClientRects(rangeOf("My"))).toMatchObject([
-      { left: 0, top: 0, width: 20, height: 34 },
+      { left: 0, top: -30, width: 10, height: 64 },
+      { left: 10, top: 0, width: 10, height: 34 },
     ]);
     expect(rect.rangeBoundingRect(rangeOf("My"))).toMatchObject({
       left: 0,
@@ -204,14 +217,16 @@ describe("before iOS 27, a word in a drop cap's text", () => {
     document.body.innerHTML =
       '<p class="drop">\n  <span><b>My</b> name</span> is</p>';
     expect(rect.rangeClientRects(rangeOf("My"))).toMatchObject([
-      { left: 0, width: 20 },
+      { left: 0, width: 10 },
+      { left: 10, width: 10 },
     ]);
   });
 
-  test("is read aloud with its underline under it", () => {
+  test("is read aloud with its underline under it, over the whole drop cap (RR-1890)", () => {
     document.body.innerHTML = '<p class="drop">My name is Mindy Kim.</p>';
     expect(rect.getClientRectsNoOverlap(rangeOf("My"), true)).toMatchObject([
-      { left: 0, width: 20 },
+      { left: 0, top: -30, width: 10, height: 64 },
+      { left: 10, top: 0, width: 10, height: 34 },
     ]);
   });
 
@@ -253,25 +268,27 @@ describe("from iOS 27, a word in a drop cap's text", () => {
     webKitShifts = false;
   });
 
-  test("is drawn on its line, the drop cap's box too", () => {
+  // RR-1890: the drop cap's box keeps its top (greyed out whole once read) and ends at its line's
+  // bottom (underlined on its line).
+  test("is drawn on its line, the drop cap's box ending at the line's bottom", () => {
     document.body.innerHTML = '<p class="drop">My name is Mindy Kim.</p>';
     expect(rect.rangeClientRects(rangeOf("My"))).toMatchObject([
-      { left: 0, top: 0, width: 10, height: 34 },
+      { left: 0, top: -30, width: 10, height: 64 },
       { left: 10, top: 0, width: 10, height: 34 },
     ]);
     expect(rect.rangeBoundingRect(rangeOf("My"))).toMatchObject({
       left: 0,
-      top: 0,
+      top: -30,
       width: 20,
-      height: 34,
+      height: 64,
     });
   });
 
-  test("is underlined once, at its line's bottom", () => {
+  test("is underlined at its line's bottom only, and covers the whole drop cap (RR-1890)", () => {
     document.body.innerHTML = '<p class="drop">My name is Mindy Kim.</p>';
-    expect(rect.getClientRectsNoOverlap(rangeOf("My"), true)).toMatchObject([
-      { left: 0, top: 0, width: 20, height: 34 },
-    ]);
+    const boxes = rect.getClientRectsNoOverlap(rangeOf("My"), true);
+    expect(boxes.map((box) => box.bottom)).toEqual([34, 34]);
+    expect(boxes[0]).toMatchObject({ left: 0, top: -30, width: 10 });
   });
 
   test("keeps a drop cap floated down beside several lines", () => {
@@ -330,7 +347,7 @@ describe("from iOS 27, a one-letter word drawn as a drop cap", () => {
   test("is drawn on its line", () => {
     document.body.innerHTML = '<p class="drop">I had everything.</p>';
     expect(rect.rangeClientRects(rangeOf("I"))).toMatchObject([
-      { left: 0, top: 0, width: 10, height: 34 },
+      { left: 0, top: -30, width: 10, height: 64 },
     ]);
   });
 
@@ -506,6 +523,97 @@ describe("a long press in a drop cap's text", () => {
       offsets: [2, 6],
     });
   });
+
+  /** WebKit's selection within the pressed text, from `start` to `end`. */
+  function withinPressed(start, end) {
+    return () => {
+      const range = document.createRange();
+      const node = document.querySelector("#second").firstChild;
+      range.setStart(node, start);
+      range.setEnd(node, end);
+      return range;
+    };
+  }
+
+  test("from iOS 27, in the first drop-cap paragraph, selects the pressed word, not the text before it (RR-1971)", () => {
+    webKitShifts = false;
+    // Pressing "Mindy" in "My name is Mindy Kim." selected "y name is Mindy".
+    expect(longPress(13, withinPressed(1, 16))).toEqual({
+      corrected: true,
+      node: true,
+      offsets: [11, 16],
+    });
+  });
+
+  test("before iOS 27, a selection reaching back before the pressed word is replaced (RR-1971)", () => {
+    // "Mindy" is 10 to 15 in WebKit's offsets; the caret a letter early too.
+    expect(longPress(12, withinPressed(1, 15))).toEqual({
+      corrected: true,
+      node: true,
+      offsets: [10, 15],
+    });
+  });
+
+  test("leaves a selection that starts at the pressed word and runs on (RR-1971)", () => {
+    webKitShifts = false;
+    expect(longPress(13, withinPressed(11, 20))).toEqual({
+      corrected: false,
+      node: true,
+      offsets: [11, 20],
+    });
+  });
+
+  test("from iOS 27, leaves WebKit's selection of a number whose second part was pressed (RR-1971)", () => {
+    webKitShifts = false;
+    document.querySelector("#second").textContent = "It cost 1,000 coins.";
+    // Pressing "000": WebKit selects "1,000", one word to it.
+    expect(longPress(11, withinPressed(8, 13))).toEqual({
+      corrected: false,
+      node: true,
+      offsets: [8, 13],
+    });
+  });
+
+  test("before iOS 27, leaves WebKit's selection of a number whose second part was pressed (RR-1971)", () => {
+    document.querySelector("#second").textContent = "It cost 1,000 coins.";
+    // "1,000" is 7 to 12 in WebKit's offsets, "000" 9 to 12; the caret a letter early too.
+    expect(longPress(10, withinPressed(7, 12))).toEqual({
+      corrected: false,
+      node: true,
+      offsets: [7, 12],
+    });
+  });
+
+  test("leaves a selection dragged back from the pressed word to an earlier one (RR-1971)", () => {
+    webKitShifts = false;
+    // Pressing "Mindy" and dragging back to "name".
+    expect(longPress(13, withinPressed(3, 16))).toEqual({
+      corrected: false,
+      node: true,
+      offsets: [3, 16],
+    });
+  });
+
+  test.each([
+    ["The old stories", 1, true],
+    ["“The old stories", 1, true],
+    ["  The old stories", 3, true],
+    ["I had everything.", 1, true],
+    ["3.14 is pi", 1, true],
+    ["The old stories", 0, false],
+    ["The old stories", 4, false],
+    ["It cost 1,000 coins.", 8, false],
+    ["3.14 is pi", 0, false],
+    ["   ", 1, false],
+  ])(
+    "whether %p, selected from %p, starts inside its first word, after the drop cap (RR-1971): %p",
+    (text, start, inside) => {
+      const {
+        startsInsideFirstWord,
+      } = require("../src/first-letter-selection");
+      expect(startsInsideFirstWord(text, start)).toBe(inside);
+    }
+  );
 
   test("leaves a selection made long after the press", () => {
     const node = document.querySelector("#second").firstChild;

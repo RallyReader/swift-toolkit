@@ -282,4 +282,46 @@ describe("plain decorations", () => {
     group.remove("s1");
     expect(group.items).toEqual([]);
   });
+
+  // Rally (RR-9948, RR-2905, RR-4607): the app lays a word out as a plain
+  // decoration when the text before it ends in a dash ("Part One—The
+  // Beginning"). Unread text is skipped there as in an enhanced one.
+  const visuallyHidden =
+    "position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; " +
+    "overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0;";
+
+  test.each([
+    ["clipped away for screen readers only", visuallyHidden],
+    ["drawing nothing", "opacity: 0;"],
+    ["drawn as ornaments", "font-family: HolyOrnaments, serif;"],
+  ])(
+    "a word in a heading %s is not drawn and posts a zero rect",
+    (_, headingStyle) => {
+      const group = loadChapter(
+        `<h2 style="${headingStyle}">Part One—The Beginning</h2>` +
+          "<p>All that term, Jack read.</p>"
+      );
+      group.add(word("s1", "Part One—", "The", " Beginning"));
+      expect(rectMessages()).toEqual([
+        { id: "s1", group: "words", rect: zeroRect, ocrLayout: false },
+      ]);
+      expect(group.items[0].container).toBeUndefined();
+
+      // Laid out again (a resize): still not drawn, and nothing posted.
+      group.requestLayout();
+      expect(rectMessages()).toHaveLength(1);
+      expect(group.items[0].container).toBeUndefined();
+    }
+  );
+
+  test("a word after a dash in a heading that shows is drawn", () => {
+    const group = loadChapter(
+      "<h2>Part One—The Beginning</h2><p>All that term, Jack read.</p>"
+    );
+    group.add(word("s1", "Part One—", "The", " Beginning"));
+    expect(rectMessages()).toEqual([
+      { id: "s1", group: "words", rect: nativeRect(rect), ocrLayout: false },
+    ]);
+    expect(group.items[0].container).toBeDefined();
+  });
 });

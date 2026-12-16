@@ -15,6 +15,24 @@ matchAll.shim();
 
 const debug = true;
 
+/**
+ * Rally (RR-5038): clears the selection of `win` and of every frame in it.
+ * A fixed-layout page is an iframe of the spread's page (`fxl-spread-one.html`),
+ * so a word selected on it is selected in that frame: clearing only the spread's
+ * window, as the navigator did, left it selected (and its menu handles shown)
+ * after "Start Here".
+ */
+export function clearSelection(win = window) {
+  try {
+    win.getSelection()?.removeAllRanges();
+  } catch (error) {
+    // A frame from another origin: its selection is not ours to clear.
+  }
+  for (let i = 0; i < win.frames.length; i++) {
+    clearSelection(win.frames[i]);
+  }
+}
+
 export function getCurrentSelection() {
   if (!readium.link) {
     return null;
@@ -45,12 +63,26 @@ export function getCurrentSelectionLazy() {
   if (!selection) {
     return null;
   }
-  const highlight = selection.toString() ?? "";
+  const highlight = bookTextOfSelection(selection);
   const before = "";
   const after = "";
   const text = { highlight, before, after };
   const rect = getSelectionRect();
   return { href, text, rect };
+}
+
+/**
+ * Rally (RR-2902): the selected words as the book holds them, as
+ * `getCurrentSelectionText` takes them. The navigator keeps this lazy
+ * selection until the full one arrives, which can take long in a big chapter
+ * on a slow device: "Start Here" tapped meanwhile looked for the text as drawn
+ * ("WHEN" in `text-transform: uppercase`), which the book does not hold.
+ */
+export function bookTextOfSelection(selection) {
+  if (selection.rangeCount !== 1 || selection.isCollapsed) {
+    return selection.toString() ?? "";
+  }
+  return textRangeOfSelection(selection.getRangeAt(0)).toString();
 }
 
 function getSelectionRect() {
@@ -136,9 +168,13 @@ function getCurrentSelectionText() {
   // Rally: before iOS 27, a selection in a drop cap's text holds offsets a
   // letter early; the text around it is taken from where it really is.
   const textRange = textRangeOfSelection(range);
-  if (textRange !== range) {
-    highlight = textRange.toString();
-  }
+  // Rally (RR-2902): the highlight is the book's text, as the text around it
+  // is (`getTextFrom`). The selection's own text is the text as drawn: in
+  // `text-transform: uppercase` ("Stories of the Saints", 9781523503940: each
+  // saint's first words, `<span class="T1-lead-in">When Polycarp </span>`) it
+  // was "WHEN", which the book's text does not hold, so "Start Here" on it
+  // started at the chapter's start.
+  highlight = textRange.toString();
   return getTextFrom(highlight, textRange);
 }
 

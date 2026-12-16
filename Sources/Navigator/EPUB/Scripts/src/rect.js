@@ -79,7 +79,7 @@ export function rangeClientRects(range) {
         measuredOnCopy(
           own,
           block,
-          holdsLetter ? floatedFirstLetterStyle(block) : null
+          holdsLetter ? getComputedStyle(block, "::first-letter") : null
         )) ||
       rects;
     return holdsLetter ? firstLetterOnItsLine(measured, own) : measured;
@@ -242,12 +242,15 @@ function holdsFirstLetter(range) {
 
 /**
  * Rally (RR-6184): `rects` of a word that holds a first letter, with the letter's
- * box (the first, taller than the line) given the top and height of the line
- * drawn right after it, when the letter sits on that line: it starts above the
- * line and ends no more than a line below the line's bottom (the letter's own
+ * box (the first, taller than the line) ending at the bottom of the line drawn
+ * right after it, when the letter sits on that line: it starts above the line
+ * and ends no more than a line below the line's bottom (the letter's own
  * descent: `line-height: 0`, a raised initial). Underlined, the word is then one
  * line at the line's bottom. A drop cap floated down beside several lines keeps
  * its box, so the underline doesn't run through it.
+ *
+ * Rally (RR-1890): the letter keeps its own top. Given the line's top too, a
+ * word read aloud was greyed out over the bottom of its raised initial only.
  *
  * Rally (RR-9799): a word that is only the letter ("I", "A") takes the line
  * from the first character drawn after it (`range`'s).
@@ -264,7 +267,12 @@ export function firstLetterOnItsLine(rects, range = null) {
   if (!line || !sitsOn(letter, line)) {
     return rects;
   }
-  const onTheLine = makeRect(letter.left, line.top, letter.width, line.height);
+  const onTheLine = makeRect(
+    letter.left,
+    letter.top,
+    letter.width,
+    line.bottom - letter.top
+  );
   return rects.map((rect) => (rect === letter ? onTheLine : rect));
 }
 
@@ -416,14 +424,19 @@ function measureFirstLetterShift() {
  * the copy can't be measured.
  *
  * Rally (RR-9798): a span never includes a floated first letter's box, so with
- * `floatedLetter` (the `::first-letter` style of a floated drop cap the range
+ * `letterStyle` (the `::first-letter` style of the first letter the range
  * holds) the letter is drawn on the copy by a span of its own with that style,
  * the copy's `::first-letter` is turned off, and the letter's box comes first.
+ *
+ * Rally (RR-1890): any first letter, not only a floated one. A span around a
+ * raised initial (`line-height: 0`, sitting on its line) is only as tall as the
+ * line, so the letter's box was lost: a word read aloud was greyed out over the
+ * bottom of the letter only.
  */
 function measuredOnCopy(
   range,
   element = range.startContainer.parentElement,
-  floatedLetter = null
+  letterStyle = null
 ) {
   const node = range.startContainer;
   if (node !== range.endContainer || node.nodeType !== Node.TEXT_NODE) {
@@ -446,7 +459,7 @@ function measuredOnCopy(
       (parent, index) => parent.childNodes[index],
       copy
     );
-    const letter = floatedLetter && firstLetterPattern.exec(copyNode.data);
+    const letter = letterStyle && firstLetterPattern.exec(copyNode.data);
     // The word after the letter first: wrapping it leaves the letter's offsets as they are.
     const start = letter
       ? Math.max(range.startOffset, letter[0].length)
@@ -459,8 +472,8 @@ function measuredOnCopy(
     let letterSpan = null;
     if (letter) {
       letterSpan = document.createElement("span");
-      for (const property of floatedLetterProperties) {
-        letterSpan.style[property] = floatedLetter[property];
+      for (const property of firstLetterProperties) {
+        letterSpan.style[property] = letterStyle[property];
       }
       wrap(copyNode, letter[1].length, letter[0].length, letterSpan);
       copy.classList.add(noFirstLetterClass);
@@ -498,17 +511,8 @@ function wrap(node, start, end, element) {
   range.surroundContents(element);
 }
 
-/**
- * Rally (RR-9798): the `::first-letter` style of `block` when it floats (a drop
- * cap beside several lines), or null.
- */
-function floatedFirstLetterStyle(block) {
-  const letter = getComputedStyle(block, "::first-letter");
-  return letter && letter.float && letter.float !== "none" ? letter : null;
-}
-
-/** What draws a floated first letter, copied onto the span that stands in for it. */
-const floatedLetterProperties = [
+/** What draws a first letter, copied onto the span that stands in for it. */
+const firstLetterProperties = [
   "float",
   "fontFamily",
   "fontSize",

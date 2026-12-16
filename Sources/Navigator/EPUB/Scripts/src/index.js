@@ -33,6 +33,7 @@ import {
   getVisibleText,
 } from "./utils";
 import { getDecorations, registerTemplates } from "./decorator";
+import { clearSelection } from "./selection";
 
 // Public API used by the navigator.
 global.readium = {
@@ -64,4 +65,7 @@ global.readium = {
 
   // DOM
   findFirstVisibleLocator: findFirstVisibleLocator,
+
+  // Rally (RR-5038): the selection, also in a fixed-layout page's frame.
+  clearSelection: clearSelection,
 };

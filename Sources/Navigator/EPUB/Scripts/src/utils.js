@@ -15,7 +15,7 @@ import {
 import { getClientRectsNoOverlap, toNativeRect } from "./rect";
 import { isZeroWidthOnly, wordSpans } from "./word-spans";
 import { displayTypeRect, wordRect } from "./display-type";
-import { clipsTextAway } from "./hidden-text";
+import { clipsTextAway, drawsNoText, drawsOrnaments } from "./hidden-text";
 
 /**
  * Least Recently Used Cache with a limit wraping a Map object
@@ -1209,6 +1209,83 @@ export function isInClippedAwayText(node) {
   return false;
 }
 
+/**
+ * Rally (RR-2905): whether `node` is text drawn as ornaments (`drawsOrnaments`,
+ * hidden-text.js), in a font of flourishes: the letters are not read.
+ */
+export function isInOrnamentText(node) {
+  const element =
+    node.nodeType === Node.ELEMENT_NODE ? node : node.parentElement;
+  return element ? drawsOrnaments(getComputedStyle(element).fontFamily) : false;
+}
+
+/** Rally (RR-9323): whether the text of `element` draws nothing (hidden-text.js). */
+export function isHiddenText(element) {
+  const opacities = [];
+  for (let node = element; node; node = node.parentElement) {
+    opacities.push(getComputedStyle(node).opacity);
+  }
+  const style = getComputedStyle(element);
+  return drawsNoText({
+    opacities,
+    color: style.color,
+    textFillColor: style.webkitTextFillColor,
+    strokeWidth: style.webkitTextStrokeWidth,
+    strokeColor: style.webkitTextStrokeColor,
+    textShadow: style.textShadow,
+    backgrounds: backgroundsAround(element),
+  });
+}
+
+/**
+ * The backgrounds of `element` and of each element around it, for
+ * `drawsNoText`, read as it asks for them.
+ */
+function* backgroundsAround(element) {
+  for (let node = element; node; node = node.parentElement) {
+    const style = getComputedStyle(node);
+    yield {
+      // Books set `text` under WebKit's prefix.
+      backgroundClip: `${style.backgroundClip || ""} ${
+        style.webkitBackgroundClip || ""
+      }`,
+      backgroundImage: style.backgroundImage,
+      backgroundColor: style.backgroundColor,
+    };
+  }
+}
+
+/**
+ * Rally (RR-4607): whether `node` is text that draws nothing in a reflowable
+ * resource. "The Christmas Pig" (9781338790252) shows each chapter's title as
+ * a picture, and the same words in headings under it in `opacity: 0`: the
+ * underline was drawn in the blank space under the picture, on words nobody
+ * sees, and the reader waited for "Chapter 5". In a fixed layout such text is
+ * laid over the words printed in the picture (RR-9323), and read.
+ */
+export function isInHiddenReflowableText(node) {
+  if (window.readium && window.readium.isFixedLayout) {
+    return false;
+  }
+  const element =
+    node.nodeType === Node.ELEMENT_NODE ? node : node.parentElement;
+  return element ? isHiddenText(element) : false;
+}
+
+/**
+ * Rally: whether `node` is text read-aloud does not read: clipped away for
+ * screen readers only (RR-9948), drawn as ornaments (RR-2905), or drawing
+ * nothing in a reflowable resource (RR-4607). Such text is never a page's
+ * first word, nor marked.
+ */
+export function isInUnreadText(node) {
+  return (
+    isInClippedAwayText(node) ||
+    isInOrnamentText(node) ||
+    isInHiddenReflowableText(node)
+  );
+}
+
 export function getFirstVisibleWordText() {
   const range = document.createRange();
   const nodeIterator = document.createNodeIterator(
@@ -1216,8 +1293,8 @@ export function getFirstVisibleWordText() {
     NodeFilter.SHOW_TEXT,
     {
       acceptNode: function (node) {
-        // Only accept text nodes that are not empty, and can be seen (RR-9948)
-        if (node.nodeValue.trim().length > 0 && !isInClippedAwayText(node)) {
+        // Only accept text nodes that are not empty, and can be seen and read (RR-9948, RR-2905, RR-4607)
+        if (node.nodeValue.trim().length > 0 && !isInUnreadText(node)) {
           range.selectNodeContents(node);
           const rect = range.getBoundingClientRect();
 
@@ -1278,7 +1355,7 @@ export function getFirstVisibleWordTextOnSide(side) {
     NodeFilter.SHOW_TEXT,
     {
       acceptNode: function (node) {
-        if (node.nodeValue.trim().length > 0 && !isInClippedAwayText(node)) {
+        if (node.nodeValue.trim().length > 0 && !isInUnreadText(node)) {
           range.selectNodeContents(node);
           const rect = range.getBoundingClientRect();
           if (
