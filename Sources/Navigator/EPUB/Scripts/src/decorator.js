@@ -380,16 +380,16 @@ function justifyHiddenLinesOverTheirBoxes() {
     });
     justifiedLineInlineStyles.clear();
 
+    // The styles first: an element's text is built from all of its
+    // descendants', and only a few elements are positioned justified blocks.
     const blocks = Array.from(document.body.querySelectorAll("*")).filter(
       (element) => {
-        if (element.textContent.trim().length === 0) {
-          return false;
-        }
         const style = getComputedStyle(element);
         return (
           (style.position === "absolute" || style.position === "fixed") &&
           style.textAlign === "justify" &&
           style.textAlignLast === "auto" &&
+          element.textContent.trim().length > 0 &&
           isHiddenText(element)
         );
       }

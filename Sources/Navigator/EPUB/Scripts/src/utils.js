@@ -1294,16 +1294,19 @@ export function getFirstVisibleWordText() {
     {
       acceptNode: function (node) {
         // Only accept text nodes that are not empty, and can be seen and read (RR-9948, RR-2905, RR-4607)
-        if (node.nodeValue.trim().length > 0 && !isInUnreadText(node)) {
+        if (node.nodeValue.trim().length > 0) {
           range.selectNodeContents(node);
           const rect = range.getBoundingClientRect();
 
-          // Check if any part of the rect is within the viewport (horizontal and vertical)
+          // Check if any part of the rect is within the viewport (horizontal and vertical).
+          // Rally: before `isInUnreadText`, which reads the styles of every element
+          // around the node: the scan passes every text node of the pages before.
           if (
             rect.right > 0 &&
             rect.left < window.innerWidth &&
             rect.bottom > 0 &&
-            rect.top < window.innerHeight
+            rect.top < window.innerHeight &&
+            !isInUnreadText(node)
           ) {
             return NodeFilter.FILTER_ACCEPT;
           }
@@ -1355,14 +1358,16 @@ export function getFirstVisibleWordTextOnSide(side) {
     NodeFilter.SHOW_TEXT,
     {
       acceptNode: function (node) {
-        if (node.nodeValue.trim().length > 0 && !isInUnreadText(node)) {
+        if (node.nodeValue.trim().length > 0) {
           range.selectNodeContents(node);
           const rect = range.getBoundingClientRect();
+          // Rally: on the page before `isInUnreadText`, as in `getFirstVisibleWordText`.
           if (
             rect.right > minX &&
             rect.left < maxX &&
             rect.bottom > 0 &&
-            rect.top < window.innerHeight
+            rect.top < window.innerHeight &&
+            !isInUnreadText(node)
           ) {
             return NodeFilter.FILTER_ACCEPT;
           }
