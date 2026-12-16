@@ -16,6 +16,11 @@
 // cap itself) makes WebKit select from the page's first drop-cap paragraph to
 // the pressed point, across paragraphs. Plain Safari does it too. The caret at
 // the press is right, so the pressed word is selected in its place.
+//
+// RR-1971: when the pressed word is in that first drop-cap paragraph itself, the
+// selection stays in the pressed text but still starts near its beginning ("he
+// old stories" for "stories", iOS 27), and Start Here went to "The". A new
+// selection there that starts before the pressed word is replaced the same way.
 
 import { firstLetterElementOf, firstLetterShift } from "./rect";
 
@@ -61,7 +66,8 @@ function textOffset(node, offset) {
 /**
  * RR-9855: replaces a selection that a long press in a drop cap's text made
  * across paragraphs with the pressed word. Returns whether it did. A selection
- * within the pressed text node is left as WebKit made it.
+ * within the pressed text node is left as WebKit made it, unless it starts
+ * before the pressed word (RR-1971).
  */
 export function correctLongPressSelection(
   selection = window.getSelection(),
@@ -83,12 +89,18 @@ export function correctLongPressSelection(
   if (!node || !firstLetterElementOf(node)) {
     return false;
   }
-  const range = selection.getRangeAt(0);
-  if (range.startContainer === node && range.endContainer === node) {
-    return false;
-  }
   const word = selectionOfWordAt(node, caret.startOffset);
   if (!word) {
+    return false;
+  }
+  const range = selection.getRangeAt(0);
+  if (
+    range.startContainer === node &&
+    range.endContainer === node &&
+    range.startOffset >= word.start
+  ) {
+    // WebKit's own selection within the pressed text: the word, or more after
+    // it (a number, an address).
     return false;
   }
   selection.setBaseAndExtent(node, word.start, node, word.end);
