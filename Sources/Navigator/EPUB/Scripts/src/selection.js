@@ -154,9 +154,13 @@ function getCurrentSelectionText() {
   // Rally: before iOS 27, a selection in a drop cap's text holds offsets a
   // letter early; the text around it is taken from where it really is.
   const textRange = textRangeOfSelection(range);
-  if (textRange !== range) {
-    highlight = textRange.toString();
-  }
+  // Rally (RR-2902): the highlight is the book's text, as the text around it
+  // is (`getTextFrom`). The selection's own text is the text as drawn: in
+  // `text-transform: uppercase` ("Stories of the Saints", 9781523503940: each
+  // saint's first words, `<span class="T1-lead-in">When Polycarp </span>`) it
+  // was "WHEN", which the book's text does not hold, so "Start Here" on it
+  // started at the chapter's start.
+  highlight = textRange.toString();
   return getTextFrom(highlight, textRange);
 }
 
