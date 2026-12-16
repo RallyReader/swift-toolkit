@@ -15,6 +15,24 @@ matchAll.shim();
 
 const debug = true;
 
+/**
+ * Rally (RR-5038): clears the selection of `win` and of every frame in it.
+ * A fixed-layout page is an iframe of the spread's page (`fxl-spread-one.html`),
+ * so a word selected on it is selected in that frame: clearing only the spread's
+ * window, as the navigator did, left it selected (and its menu handles shown)
+ * after "Start Here".
+ */
+export function clearSelection(win = window) {
+  try {
+    win.getSelection()?.removeAllRanges();
+  } catch (error) {
+    // A frame from another origin: its selection is not ours to clear.
+  }
+  for (let i = 0; i < win.frames.length; i++) {
+    clearSelection(win.frames[i]);
+  }
+}
+
 export function getCurrentSelection() {
   if (!readium.link) {
     return null;

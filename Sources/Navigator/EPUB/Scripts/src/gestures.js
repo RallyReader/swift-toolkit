@@ -14,6 +14,7 @@ import { correctLongPressSelection, notePress } from "./first-letter-selection";
 let isSelecting = false;
 
 window.addEventListener("DOMContentLoaded", function () {
+  letTouchesThroughSVG();
   document.addEventListener("click", onClick, false);
 
   // On Mac (iOS app running on Mac), right-clicking on a word does not
@@ -76,6 +77,26 @@ window.addEventListener("DOMContentLoaded", function () {
     { capture: true, passive: true }
   );
 });
+
+/**
+ * Rally (RR-2903): an <svg> laid over the page takes every touch in its box, also
+ * where it draws nothing. "Moby Dick" (9781466820456, p.12) prints the word
+ * "Pequod" in an <svg> as big as the page, after the page's text: a long press on
+ * any word of the page selected "Pequod", the svg's only text, and "Start Here"
+ * started at it. Touches now go through an svg's box to what is under it, and
+ * land on the svg only where it draws something, or on its text.
+ */
+const svgTouchesStyle = [
+  "body svg { pointer-events: none; }",
+  "body svg * { pointer-events: visiblePainted; }",
+  "body svg text, body svg text * { pointer-events: visible; }",
+].join("\n");
+
+function letTouchesThroughSVG() {
+  const style = document.createElement("style");
+  style.textContent = svgTouchesStyle;
+  (document.head || document.documentElement).appendChild(style);
+}
 
 function onClick(event) {
   if (!getSelection().isCollapsed) {

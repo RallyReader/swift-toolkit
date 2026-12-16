@@ -33,8 +33,10 @@ final class WebView: WKWebView {
         fatalError("init(coder:) has not been implemented")
     }
 
+    /// Rally (RR-5038): also in the frames. A fixed-layout page is a frame of the spread's page, and its selection
+    /// stayed after "Start Here" (`readium.clearSelection`, `selection.js`).
     func clearSelection() {
-        evaluateJavaScript("window.getSelection().removeAllRanges()")
+        evaluateJavaScript("window.readium?.clearSelection ? readium.clearSelection() : window.getSelection().removeAllRanges()")
     }
 
     override func buildMenu(with builder: any UIMenuBuilder) {
