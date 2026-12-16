@@ -5,17 +5,20 @@
 //
 
 // Hidden text laid out on the lines of the text printed under it (RR-9323,
-// `layHiddenTextOnItsLines` in decorator.js). The WebKit side, with the book's
+// `layHiddenTextOnItsLines` in decorator.js; RR-5221,
+// `justifyHiddenLinesOverTheirBoxes`). The WebKit side, with the book's
 // stylesheet and WebKit's default font, is covered by the app's
 // ReadiumScriptsTests. Run with `pnpm test` from Sources/Navigator/EPUB/Scripts.
 
 import {
   MAX_FONT_OVERFLOW,
+  MAX_JUSTIFY_STRETCH,
   clipsTextAway,
   drawsNoText,
   drawsOrnaments,
   hiddenLinesLayout,
   isTransparent,
+  justifiesItsLastLine,
   lineExtent,
 } from "../src/hidden-text";
 
@@ -192,6 +195,62 @@ describe("how far the lines reach, against their box", () => {
         direction: "rtl",
       })
     ).toEqual({ widest: 260, available: 250 });
+  });
+});
+
+// RR-5221: a hidden line set to fill its box is justified, though it is the
+// last line of its block (`justifyHiddenLinesOverTheirBoxes` in decorator.js).
+describe("which hidden lines are justified over their box (RR-5221)", () => {
+  test("a line narrower than its box ('Life Is Better with Friends' p.8: 'Monica is the foodie friend!', 414 px in 474)", () => {
+    expect(
+      justifiesItsLastLine({ lines: 1, widest: 414, available: 474 })
+    ).toBe(true);
+  });
+
+  test("up to the limit a line set to fill its box is taken for (p.13: 'or . . . not.', 145 px in 209)", () => {
+    expect(
+      justifiesItsLastLine({ lines: 1, widest: 145, available: 209 })
+    ).toBe(true);
+    expect(
+      justifiesItsLastLine({
+        lines: 1,
+        widest: 100,
+        available: 100 * MAX_JUSTIFY_STRETCH,
+      })
+    ).toBe(true);
+  });
+
+  test("a line much narrower than its box is not a line set to fill it", () => {
+    expect(
+      justifiesItsLastLine({
+        lines: 1,
+        widest: 100,
+        available: 100 * MAX_JUSTIFY_STRETCH + 1,
+      })
+    ).toBe(false);
+  });
+
+  test("a line that fills its box already is left as it is", () => {
+    expect(
+      justifiesItsLastLine({ lines: 1, widest: 488, available: 488.4 })
+    ).toBe(false);
+    expect(
+      justifiesItsLastLine({ lines: 1, widest: 500, available: 488 })
+    ).toBe(false);
+  });
+
+  test("a block of several lines keeps its last line as CSS sets it: a paragraph's last line is short", () => {
+    expect(
+      justifiesItsLastLine({ lines: 2, widest: 414, available: 474 })
+    ).toBe(false);
+  });
+
+  test.each([
+    ["nothing measured", 0, 474],
+    ["no box", 414, 0],
+    ["not measurable", NaN, 474],
+  ])("%s: left as it is", (_, widest, available) => {
+    expect(justifiesItsLastLine({ lines: 1, widest, available })).toBe(false);
   });
 });
 

@@ -116,6 +116,41 @@ export function hiddenLinesLayout({ widest, available }) {
   return { nowrap: true, scale: available / widest };
 }
 
+// Rally (RR-5221): hidden lines set to fill their box. Some books lay each
+// printed line out as a box of its own, positioned on the page and as wide as
+// the printed line, justified, with a negative word spacing so that the line
+// never comes out wider than its box ("Life Is Better with Friends",
+// 9781338812688: `div.just { text-align: justify; word-spacing: -10px }`). A
+// box of one line only has a last line, and CSS does not justify a last line:
+// the words stay at the box's start, each space 10 px narrower than the
+// font's, and each word is marked a little further left of the printed one
+// (p.8: the underline for "foodie" under the end of "the" and "food").
+// Justifying that line too (`text-align-last: justify`) spreads the words over
+// the box: in that book each lands within a few px of the printed word.
+
+/**
+ * A line this many times narrower than its box is not a line set to fill it:
+ * it is left as it is. That book's lines are up to 1.45 times narrower
+ * (p.13, "or . . . not.", 5 spaces in a short line).
+ */
+export const MAX_JUSTIFY_STRETCH = 1.5;
+
+/**
+ * Whether a hidden, justified block laid out on `lines` lines, reaching
+ * `widest` from its box's start edge in a content box `available` wide (page
+ * px, see `lineExtent`), is a line set to fill its box: its line is to be
+ * justified too, though it is the last.
+ */
+export function justifiesItsLastLine({ lines, widest, available }) {
+  if (lines !== 1 || !(widest > 0) || !(available > 0)) {
+    return false;
+  }
+  if (widest >= available - FIT_TOLERANCE) {
+    return false; // It fills its box already.
+  }
+  return available <= widest * MAX_JUSTIFY_STRETCH;
+}
+
 // Rally (RR-9948): text clipped away, for screen readers only. Books hide a
 // heading the page shows as a picture ("Sleepless", 9781546126126: each
 // chapter opens with `<h1 class="visually-hidden">CHAPTER ONE: MICKEY

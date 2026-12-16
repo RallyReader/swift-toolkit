@@ -9,8 +9,10 @@ import {
   curvedWordUnderline,
   getClientRectsNoOverlap,
   rangeBoundingRect,
+  rangeClientRects,
   rectContainsPoint,
   toNativeRect,
+  unionByLine,
 } from "./rect";
 
 /** Rally (RR-9729): a curved underline's thickness: the templates' line, 4 px. */
@@ -35,7 +37,11 @@ import {
   pageNumberIsolation,
 } from "./page-number";
 import { keepsNewlines } from "./line-breaks";
-import { hiddenLinesLayout, lineExtent } from "./hidden-text";
+import {
+  hiddenLinesLayout,
+  justifiesItsLastLine,
+  lineExtent,
+} from "./hidden-text";
 import {
   joinsAcrossUndrawnWhitespace,
   needsSpaceBetween,
@@ -123,10 +129,10 @@ export function registerTemplates(newStyles) {
   // After the text preparation, whose `innerHTML` rewrites replace the
   // elements: the styles go on the ones the page keeps.
   if (window.readium && window.readium.isFixedLayout) {
-    layHiddenTextOnItsLines();
+    layOutHiddenText();
     // A web font that arrives later changes the widths: measure again then.
     if (document.fonts && document.fonts.status === "loading") {
-      document.fonts.ready.then(layHiddenTextOnItsLines);
+      document.fonts.ready.then(layOutHiddenText);
     }
   }
 
@@ -229,6 +235,16 @@ function prepareTextForSpacing() {
 }
 
 /**
+ * Rally: lays the hidden text of a fixed layout out where the page prints the
+ * text it stands for (hidden-text.js): lines the book breaks with <br>
+ * (RR-9323), and lines set to fill their box (RR-5221).
+ */
+function layOutHiddenText() {
+  layHiddenTextOnItsLines();
+  justifyHiddenLinesOverTheirBoxes();
+}
+
+/**
  * The inline styles `layHiddenTextOnItsLines` changed, by element, as the book
  * had them, so a second pass starts from the book's layout.
  */
@@ -277,26 +293,10 @@ function layHiddenTextOnItsLines() {
 
     const measures = hidden.map((block) => {
       const style = getComputedStyle(block);
-      // The box's own fractional edges, as the text's rects are measured:
-      // `clientWidth` rounds down, and a box as wide as its text (positioned,
-      // no width) came out a fraction of a px too narrow for it.
-      const box = block.getBoundingClientRect();
       const range = document.createRange();
       range.selectNodeContents(block);
       const bounds = rangeBoundingRect(range);
-      const extent = lineExtent({
-        textLeft: bounds.left,
-        textRight: bounds.right,
-        boxLeft:
-          box.left +
-          (parseFloat(style.paddingLeft) || 0) +
-          (parseFloat(style.borderLeftWidth) || 0),
-        boxRight:
-          box.right -
-          (parseFloat(style.paddingRight) || 0) -
-          (parseFloat(style.borderRightWidth) || 0),
-        direction: style.direction,
-      });
+      const extent = textExtent(block, style, bounds);
       const layout = hiddenLinesLayout(extent);
       // "normal" has no px value: the lines' own height, now one per <br>.
       const lines = block.getElementsByTagName("br").length + 1;
@@ -330,6 +330,95 @@ function layHiddenTextOnItsLines() {
     });
   } catch (error) {
     logErrorMessage(`Hidden text lines: ${error.message}`);
+  }
+}
+
+/**
+ * How wide `block`'s text (`bounds`, page px) is against its content box, as
+ * `lineExtent` (hidden-text.js) takes them. `style` is the block's computed
+ * style.
+ */
+function textExtent(block, style, bounds) {
+  // The box's own fractional edges, as the text's rects are measured:
+  // `clientWidth` rounds down, and a box as wide as its text (positioned,
+  // no width) came out a fraction of a px too narrow for it.
+  const box = block.getBoundingClientRect();
+  return lineExtent({
+    textLeft: bounds.left,
+    textRight: bounds.right,
+    boxLeft:
+      box.left +
+      (parseFloat(style.paddingLeft) || 0) +
+      (parseFloat(style.borderLeftWidth) || 0),
+    boxRight:
+      box.right -
+      (parseFloat(style.paddingRight) || 0) -
+      (parseFloat(style.borderRightWidth) || 0),
+    direction: style.direction,
+  });
+}
+
+/**
+ * The inline `text-align-last` of the blocks `justifyHiddenLinesOverTheirBoxes`
+ * justified, as the book had it.
+ */
+const justifiedLineInlineStyles = new Map();
+
+/**
+ * Rally (RR-5221): justifies the line of a hidden, justified block of one line
+ * that the book positions on the page itself, when it comes out narrower than
+ * its box (hidden-text.js, `justifiesItsLastLine`): its words spread over the
+ * box, as the printed line's do. Fixed layouts only; text that shows is left
+ * alone, as it is drawn where it is laid out.
+ *
+ * Every block is measured before the first one changes.
+ */
+function justifyHiddenLinesOverTheirBoxes() {
+  try {
+    justifiedLineInlineStyles.forEach((original, block) => {
+      restoreInlineStyle(block, "text-align-last", original);
+    });
+    justifiedLineInlineStyles.clear();
+
+    const blocks = Array.from(document.body.querySelectorAll("*")).filter(
+      (element) => {
+        if (element.textContent.trim().length === 0) {
+          return false;
+        }
+        const style = getComputedStyle(element);
+        return (
+          (style.position === "absolute" || style.position === "fixed") &&
+          style.textAlign === "justify" &&
+          style.textAlignLast === "auto" &&
+          isHiddenText(element)
+        );
+      }
+    );
+    const justified = blocks.filter((block) => {
+      const range = document.createRange();
+      range.selectNodeContents(block);
+      const rects = rangeClientRects(range).filter((rect) => rect.width > 0);
+      const extent = textExtent(
+        block,
+        getComputedStyle(block),
+        rangeBoundingRect(range)
+      );
+      const justifies = justifiesItsLastLine({
+        lines: unionByLine(rects).length,
+        ...extent,
+      });
+      log(`HIDDEN LINE :: ${JSON.stringify(extent)}: justify ${justifies}`);
+      return justifies;
+    });
+    justified.forEach((block) => {
+      justifiedLineInlineStyles.set(
+        block,
+        inlineStyle(block, "text-align-last")
+      );
+      block.style.setProperty("text-align-last", "justify", "important");
+    });
+  } catch (error) {
+    logErrorMessage(`Hidden justified lines: ${error.message}`);
   }
 }
 
