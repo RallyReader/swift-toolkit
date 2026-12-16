@@ -24,7 +24,8 @@ import {
   rangeFromLocator,
   getOCRCorrectedRect,
   getAllOCRCorrectedRects,
-  isInClippedAwayText,
+  isHiddenText,
+  isInUnreadText,
 } from "./utils";
 import {
   continuesOnTheSameLine,
@@ -34,7 +35,7 @@ import {
   pageNumberIsolation,
 } from "./page-number";
 import { keepsNewlines } from "./line-breaks";
-import { drawsNoText, hiddenLinesLayout, lineExtent } from "./hidden-text";
+import { hiddenLinesLayout, lineExtent } from "./hidden-text";
 import {
   joinsAcrossUndrawnWhitespace,
   needsSpaceBetween,
@@ -363,20 +364,6 @@ function blockAround(node) {
     element = element.parentElement;
   }
   return null;
-}
-
-/** Whether the text of `element` draws nothing (hidden-text.js). */
-function isHiddenText(element) {
-  const opacities = [];
-  for (let node = element; node; node = node.parentElement) {
-    opacities.push(getComputedStyle(node).opacity);
-  }
-  const style = getComputedStyle(element);
-  return drawsNoText({
-    opacities,
-    color: style.color,
-    textFillColor: style.webkitTextFillColor,
-  });
 }
 
 /**
@@ -1216,9 +1203,11 @@ export function DecorationGroup(groupId, groupName) {
 
     // Rally (RR-9948): text clipped away for screen readers only has no
     // place on the page: read-aloud skips it, as it skips a page number.
-    if (isInClippedAwayText(item.range.startContainer)) {
+    // Rally (RR-2905, RR-4607): so do letters drawn as ornaments, and text
+    // drawing nothing in a reflowable resource.
+    if (isInUnreadText(item.range.startContainer)) {
       log(
-        `CLIPPED TEXT :: not marked: ${item.decoration.locator.text.highlight}`
+        `UNREAD TEXT :: not marked: ${item.decoration.locator.text.highlight}`
       );
       postMessageWithInvalidRect();
       return;

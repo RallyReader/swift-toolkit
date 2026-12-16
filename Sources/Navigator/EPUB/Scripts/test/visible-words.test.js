@@ -289,4 +289,23 @@ describe("a heading clipped away for screen readers only", () => {
 
     expect(getFirstVisibleWordText().text.highlight).toBe("CHAPTER");
   });
+
+  // Rally (RR-4607): "The Christmas Pig" shows each chapter's title as a
+  // picture, and the same words in headings in `opacity: 0`.
+  test("a heading that draws nothing is not the page's first word in a reflowable resource", () => {
+    showChapter("opacity: 0;");
+
+    expect(getFirstVisibleWordText().text.highlight).toBe("The");
+  });
+
+  test("a heading that draws nothing is the page's first word in a fixed layout, laid over the printed one (RR-9323)", () => {
+    window.readium = { isFixedLayout: true };
+    try {
+      showChapter("opacity: 0;");
+
+      expect(getFirstVisibleWordText().text.highlight).toBe("CHAPTER");
+    } finally {
+      delete window.readium;
+    }
+  });
 });

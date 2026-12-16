@@ -201,3 +201,22 @@ function insetsToNothing(clipPath) {
   const [top, right = top, bottom = top, left = right] = parts.map(parseFloat);
   return top + bottom >= 100 || left + right >= 100;
 }
+
+// Rally (RR-2905): letters drawn as ornaments. Books set their dingbats as
+// letters in an ornament font: "Stories of the Saints" (9781523503940) opens
+// each saint with `<span class="DL-dingbat">u</span> 69–156 <span
+// class="DL-dingbat">u</span>` and `<p class="dingbat--h-">h</p>`, in
+// `font-family: "HolyOrnaments"`. The page shows a flourish, but the text has
+// a "u" and an "h", so read-aloud waited for the child to say them. Like text
+// clipped away, such text is not read aloud: it gets no rect, and the reader
+// skips it.
+
+/**
+ * Whether text in this computed `font-family` is drawn as ornaments, not
+ * letters: the family the book asks for first is named as an ornament font.
+ * The ones after it only stand in if that font cannot be loaded.
+ */
+export function drawsOrnaments(fontFamily) {
+  const first = (fontFamily || "").split(",")[0].replace(/["']/g, "").trim();
+  return /ornament|dingbat|wingding|webding|fleuron/i.test(first);
+}

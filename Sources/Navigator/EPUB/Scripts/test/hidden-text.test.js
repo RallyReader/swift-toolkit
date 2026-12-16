@@ -13,6 +13,7 @@ import {
   MAX_FONT_OVERFLOW,
   clipsTextAway,
   drawsNoText,
+  drawsOrnaments,
   hiddenLinesLayout,
   isTransparent,
   lineExtent,
@@ -286,5 +287,29 @@ describe("which text is clipped away", () => {
   test("text shown in its box, or drawn transparent over a picture (RR-9323)", () => {
     expect(clipsTextAway(shown)).toBe(false);
     expect(clipsTextAway({ ...shown, overflow: "hidden" })).toBe(false);
+  });
+});
+
+describe("which text is drawn as ornaments (RR-2905)", () => {
+  test("an ornament font ('Stories of the Saints': \"HolyOrnaments\", serif)", () => {
+    expect(drawsOrnaments('"HolyOrnaments", serif')).toBe(true);
+  });
+
+  test("the usual dingbat fonts", () => {
+    expect(drawsOrnaments("Wingdings")).toBe(true);
+    expect(drawsOrnaments("'Zapf Dingbats', serif")).toBe(true);
+    expect(drawsOrnaments("Webdings")).toBe(true);
+    expect(drawsOrnaments("Fleurons Two")).toBe(true);
+  });
+
+  test("a text font", () => {
+    expect(drawsOrnaments('"Bembo Std", serif')).toBe(false);
+    expect(drawsOrnaments("Georgia")).toBe(false);
+    expect(drawsOrnaments("")).toBe(false);
+    expect(drawsOrnaments(undefined)).toBe(false);
+  });
+
+  test("only the font asked for first: the others stand in when it cannot be loaded", () => {
+    expect(drawsOrnaments('"Bembo Std", "Zapf Dingbats", serif')).toBe(false);
   });
 });
