@@ -85,16 +85,35 @@ window.addEventListener("DOMContentLoaded", function () {
  * any word of the page selected "Pequod", the svg's only text, and "Start Here"
  * started at it. Touches now go through an svg's box to what is under it, and
  * land on the svg only where it draws something, or on its text.
+ *
+ * Only what the book leaves to the default changes: the rules weigh nothing
+ * (`:where`), so any rule of the book's wins, and skip an element with a
+ * `pointer-events` attribute, which any rule would override (a hotspot
+ * `<rect fill="none" pointer-events="all">`). Only the outermost svg's
+ * children are set back to the default; deeper elements inherit it, or what a
+ * group of the book's sets.
  */
-const svgTouchesStyle = [
-  "body svg { pointer-events: none; }",
-  "body svg * { pointer-events: visiblePainted; }",
-  "body svg text, body svg text * { pointer-events: visible; }",
-].join("\n");
+export const svgTouchesRules = [
+  {
+    selector: ":where(body svg:not(svg svg):not([pointer-events]))",
+    value: "none",
+  },
+  {
+    selector:
+      ":where(body svg:not(svg svg):not([pointer-events]) > :not([pointer-events]))",
+    value: "visiblePainted",
+  },
+  {
+    selector: ":where(body svg text:not([pointer-events]))",
+    value: "visible",
+  },
+];
 
 function letTouchesThroughSVG() {
   const style = document.createElement("style");
-  style.textContent = svgTouchesStyle;
+  style.textContent = svgTouchesRules
+    .map(({ selector, value }) => `${selector} { pointer-events: ${value}; }`)
+    .join("\n");
   (document.head || document.documentElement).appendChild(style);
 }
 

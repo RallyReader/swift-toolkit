@@ -20,7 +20,10 @@
 // RR-1971: when the pressed word is in that first drop-cap paragraph itself, the
 // selection stays in the pressed text but still starts near its beginning ("he
 // old stories" for "stories", iOS 27), and Start Here went to "The". A new
-// selection there that starts before the pressed word is replaced the same way.
+// selection there that starts inside the paragraph's first word, after the drop
+// cap, is replaced the same way. One that starts at a word is WebKit's own: a
+// word it keeps whole though the press was on its second part ("1,000", "3.14",
+// "U.S."), or a selection dragged back from the press.
 
 import { firstLetterElementOf, firstLetterShift } from "./rect";
 
@@ -67,7 +70,8 @@ function textOffset(node, offset) {
  * RR-9855: replaces a selection that a long press in a drop cap's text made
  * across paragraphs with the pressed word. Returns whether it did. A selection
  * within the pressed text node is left as WebKit made it, unless it starts
- * before the pressed word (RR-1971).
+ * before the pressed word, inside the paragraph's first word (RR-1971,
+ * `startsInsideFirstWord`).
  */
 export function correctLongPressSelection(
   selection = window.getSelection(),
@@ -97,14 +101,38 @@ export function correctLongPressSelection(
   if (
     range.startContainer === node &&
     range.endContainer === node &&
-    range.startOffset >= word.start
+    (range.startOffset >= word.start ||
+      !startsInsideFirstWord(node.data, textOffset(node, range.startOffset)))
   ) {
-    // WebKit's own selection within the pressed text: the word, or more after
-    // it (a number, an address).
+    // WebKit's own selection within the pressed text: the word, or more around
+    // it (a number, an address), or a selection dragged back from the press.
     return false;
   }
   selection.setBaseAndExtent(node, word.start, node, word.end);
   return true;
+}
+
+/**
+ * RR-1971: whether a selection starting at `start` (an index in `text`, the
+ * text of a drop-cap paragraph's first node) starts where WebKit's long press
+ * in the first drop-cap paragraph does: after the drop cap, inside the
+ * paragraph's first word ("he old stories"; " had everything" after a drop cap
+ * "I"). WebKit's own selections start at a word: a word it keeps whole though
+ * its second part was pressed ("1,000", "U.S."), or one dragged back from the
+ * press to an earlier word.
+ */
+export function startsInsideFirstWord(text, start) {
+  const letter = text.search(/\S/);
+  if (letter === -1 || start <= letter) {
+    return false;
+  }
+  // The first word, after any punctuation before it (“The).
+  const firstWordCharacter = text.slice(letter).search(wordCharacter);
+  const first =
+    firstWordCharacter === -1
+      ? null
+      : wordAt(text, letter + firstWordCharacter);
+  return first !== null && start <= first.end;
 }
 
 /**

@@ -398,16 +398,21 @@ function justifyHiddenLinesOverTheirBoxes() {
       const range = document.createRange();
       range.selectNodeContents(block);
       const rects = rangeClientRects(range).filter((rect) => rect.width > 0);
-      const extent = textExtent(
-        block,
-        getComputedStyle(block),
-        rangeBoundingRect(range)
-      );
+      const style = getComputedStyle(block);
+      const extent = textExtent(block, style, rangeBoundingRect(range));
+      // "normal" is 0.
+      const wordSpacing = parseFloat(style.wordSpacing) || 0;
       const justifies = justifiesItsLastLine({
         lines: unionByLine(rects).length,
+        wordSpacing,
         ...extent,
       });
-      log(`HIDDEN LINE :: ${JSON.stringify(extent)}: justify ${justifies}`);
+      log(
+        `HIDDEN LINE :: ${JSON.stringify({
+          ...extent,
+          wordSpacing,
+        })}: justify ${justifies}`
+      );
       return justifies;
     });
     justified.forEach((block) => {

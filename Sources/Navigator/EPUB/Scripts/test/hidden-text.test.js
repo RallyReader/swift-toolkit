@@ -14,11 +14,13 @@ import {
   MAX_FONT_OVERFLOW,
   MAX_JUSTIFY_STRETCH,
   clipsTextAway,
+  castsAShadow,
   drawsNoText,
   drawsOrnaments,
   hiddenLinesLayout,
   isTransparent,
   justifiesItsLastLine,
+  showsThroughText,
   lineExtent,
 } from "../src/hidden-text";
 
@@ -64,6 +66,153 @@ describe("which text draws nothing", () => {
         textFillColor: "rgba(0, 0, 0, 0)",
       })
     ).toBe(true);
+  });
+
+  // RR-4607: transparent glyphs that something else draws.
+  describe("transparent glyphs drawn some other way", () => {
+    const transparent = "rgba(0, 0, 0, 0)";
+    const glyphs = {
+      opacities: ["1", "1"],
+      color: black,
+      textFillColor: transparent,
+    };
+
+    test("outlined letters ('-webkit-text-stroke: 2px black')", () => {
+      expect(
+        drawsNoText({ ...glyphs, strokeWidth: "2px", strokeColor: black })
+      ).toBe(false);
+    });
+
+    test("an outline in the text's color ('-webkit-text-stroke-width: 1px')", () => {
+      expect(drawsNoText({ ...glyphs, strokeWidth: "1px" })).toBe(false);
+    });
+
+    test("an outline that draws nothing", () => {
+      expect(
+        drawsNoText({ ...glyphs, strokeWidth: "0px", strokeColor: black })
+      ).toBe(true);
+      expect(
+        drawsNoText({ ...glyphs, strokeWidth: "2px", strokeColor: transparent })
+      ).toBe(true);
+      expect(
+        drawsNoText({
+          ...glyphs,
+          color: transparent,
+          strokeWidth: "2px",
+        })
+      ).toBe(true);
+    });
+
+    test("letters drawn by their shadow ('color: transparent; text-shadow: 0 0 8px black')", () => {
+      expect(
+        drawsNoText({
+          ...glyphs,
+          color: transparent,
+          textShadow: "rgb(0, 0, 0) 0px 0px 8px",
+        })
+      ).toBe(false);
+    });
+
+    test("a gradient seen through the letters ('-webkit-background-clip: text')", () => {
+      expect(
+        drawsNoText({
+          ...glyphs,
+          backgrounds: [
+            { backgroundClip: "border-box", backgroundImage: "none" },
+            {
+              backgroundClip: "border-box text",
+              backgroundImage:
+                "linear-gradient(rgb(255, 0, 0), rgb(0, 0, 255))",
+              backgroundColor: transparent,
+            },
+          ],
+        })
+      ).toBe(false);
+    });
+
+    test("a background that stays behind the letters", () => {
+      expect(
+        drawsNoText({
+          ...glyphs,
+          backgrounds: [
+            {
+              backgroundClip: "border-box",
+              backgroundImage: "linear-gradient(red, blue)",
+              backgroundColor: black,
+            },
+          ],
+        })
+      ).toBe(true);
+    });
+
+    test("backgrounds are read only for transparent glyphs", () => {
+      const read = jest.fn();
+      function* backgrounds() {
+        read();
+        yield { backgroundClip: "text", backgroundColor: black };
+      }
+      expect(
+        drawsNoText({
+          opacities: ["1"],
+          color: black,
+          textFillColor: black,
+          backgrounds: backgrounds(),
+        })
+      ).toBe(false);
+      expect(read).not.toHaveBeenCalled();
+    });
+  });
+
+  test.each([
+    ["none", black, false],
+    ["", black, false],
+    [undefined, black, false],
+    ["rgb(0, 0, 0) 0px 0px 8px", "rgba(0, 0, 0, 0)", true],
+    ["rgba(0, 0, 0, 0) 1px 1px 0px", black, false],
+    [
+      "rgba(0, 0, 0, 0) 1px 1px 0px, rgb(255, 0, 0) -1px 0px 2px",
+      "rgba(0, 0, 0, 0)",
+      true,
+    ],
+    ["1px 1px 2px", black, true],
+    ["1px 1px 2px", "rgba(0, 0, 0, 0)", false],
+    ["currentcolor 1px 1px 2px", "rgba(0, 0, 0, 0)", false],
+    ["transparent 0 0 4px", black, false],
+    ["black 0 0 4px", "rgba(0, 0, 0, 0)", true],
+  ])(
+    "whether the shadow %p of text colored %p can be seen: %p",
+    (textShadow, color, seen) => {
+      expect(castsAShadow(textShadow, color)).toBe(seen);
+    }
+  );
+
+  test.each([
+    [{ backgroundClip: "text", backgroundImage: "url(gold.png)" }, true],
+    [{ backgroundClip: "text", backgroundColor: "rgb(200, 0, 0)" }, true],
+    [
+      {
+        backgroundClip: "text",
+        backgroundImage: "none",
+        backgroundColor: "rgba(0, 0, 0, 0)",
+      },
+      false,
+    ],
+    [{ backgroundClip: " text", backgroundImage: "none" }, false],
+    [
+      {
+        backgroundClip: "padding-box",
+        backgroundImage: "linear-gradient(red, blue)",
+      },
+      false,
+    ],
+    [
+      { backgroundClip: "border-box, text", backgroundImage: "url(a.png)" },
+      true,
+    ],
+    [{ backgroundClip: "textual", backgroundImage: "url(a.png)" }, false],
+    [{}, false],
+  ])("whether %p shows through its text: %p", (background, shows) => {
+    expect(showsThroughText(background)).toBe(shows);
   });
 
   test.each([
@@ -201,19 +350,22 @@ describe("how far the lines reach, against their box", () => {
 // RR-5221: a hidden line set to fill its box is justified, though it is the
 // last line of its block (`justifyHiddenLinesOverTheirBoxes` in decorator.js).
 describe("which hidden lines are justified over their box (RR-5221)", () => {
+  // 'Life Is Better with Friends': `div.just { word-spacing: -10px }`.
+  const line = { lines: 1, wordSpacing: -10 };
+
   test("a line narrower than its box ('Life Is Better with Friends' p.8: 'Monica is the foodie friend!', 414 px in 474)", () => {
-    expect(
-      justifiesItsLastLine({ lines: 1, widest: 414, available: 474 })
-    ).toBe(true);
+    expect(justifiesItsLastLine({ ...line, widest: 414, available: 474 })).toBe(
+      true
+    );
   });
 
   test("up to the limit a line set to fill its box is taken for (p.13: 'or . . . not.', 145 px in 209)", () => {
-    expect(
-      justifiesItsLastLine({ lines: 1, widest: 145, available: 209 })
-    ).toBe(true);
+    expect(justifiesItsLastLine({ ...line, widest: 145, available: 209 })).toBe(
+      true
+    );
     expect(
       justifiesItsLastLine({
-        lines: 1,
+        ...line,
         widest: 100,
         available: 100 * MAX_JUSTIFY_STRETCH,
       })
@@ -223,7 +375,7 @@ describe("which hidden lines are justified over their box (RR-5221)", () => {
   test("a line much narrower than its box is not a line set to fill it", () => {
     expect(
       justifiesItsLastLine({
-        lines: 1,
+        ...line,
         widest: 100,
         available: 100 * MAX_JUSTIFY_STRETCH + 1,
       })
@@ -232,25 +384,44 @@ describe("which hidden lines are justified over their box (RR-5221)", () => {
 
   test("a line that fills its box already is left as it is", () => {
     expect(
-      justifiesItsLastLine({ lines: 1, widest: 488, available: 488.4 })
+      justifiesItsLastLine({ ...line, widest: 488, available: 488.4 })
     ).toBe(false);
-    expect(
-      justifiesItsLastLine({ lines: 1, widest: 500, available: 488 })
-    ).toBe(false);
+    expect(justifiesItsLastLine({ ...line, widest: 500, available: 488 })).toBe(
+      false
+    );
   });
 
   test("a block of several lines keeps its last line as CSS sets it: a paragraph's last line is short", () => {
     expect(
-      justifiesItsLastLine({ lines: 2, widest: 414, available: 474 })
+      justifiesItsLastLine({ ...line, lines: 2, widest: 414, available: 474 })
     ).toBe(false);
   });
+
+  test.each([
+    ["the font's own spacing", 0],
+    ["a wider spacing", 2],
+    ["not measured", undefined],
+    ["not measurable", NaN],
+  ])(
+    "a one-line paragraph with %s is a last line in print too: left as it is",
+    (_, wordSpacing) => {
+      expect(
+        justifiesItsLastLine({
+          lines: 1,
+          wordSpacing,
+          widest: 414,
+          available: 474,
+        })
+      ).toBe(false);
+    }
+  );
 
   test.each([
     ["nothing measured", 0, 474],
     ["no box", 414, 0],
     ["not measurable", NaN, 474],
   ])("%s: left as it is", (_, widest, available) => {
-    expect(justifiesItsLastLine({ lines: 1, widest, available })).toBe(false);
+    expect(justifiesItsLastLine({ ...line, widest, available })).toBe(false);
   });
 });
 
@@ -370,5 +541,20 @@ describe("which text is drawn as ornaments (RR-2905)", () => {
 
   test("only the font asked for first: the others stand in when it cannot be loaded", () => {
     expect(drawsOrnaments('"Bembo Std", "Zapf Dingbats", serif')).toBe(false);
+  });
+
+  test.each(["Ornament", "Ornaments Pro", "Holy-Ornament", "ORNAMENTS"])(
+    "a font named as ornaments: %p",
+    (family) => {
+      expect(drawsOrnaments(family)).toBe(true);
+    }
+  );
+
+  test.each([
+    '"Ornamental Capitals", serif',
+    "Ornamented Initials",
+    "OrnamentalBold",
+  ])("a font of ornamental letters draws letters: %p", (family) => {
+    expect(drawsOrnaments(family)).toBe(false);
   });
 });

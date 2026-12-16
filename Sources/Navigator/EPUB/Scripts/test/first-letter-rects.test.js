@@ -563,6 +563,58 @@ describe("a long press in a drop cap's text", () => {
     });
   });
 
+  test("from iOS 27, leaves WebKit's selection of a number whose second part was pressed (RR-1971)", () => {
+    webKitShifts = false;
+    document.querySelector("#second").textContent = "It cost 1,000 coins.";
+    // Pressing "000": WebKit selects "1,000", one word to it.
+    expect(longPress(11, withinPressed(8, 13))).toEqual({
+      corrected: false,
+      node: true,
+      offsets: [8, 13],
+    });
+  });
+
+  test("before iOS 27, leaves WebKit's selection of a number whose second part was pressed (RR-1971)", () => {
+    document.querySelector("#second").textContent = "It cost 1,000 coins.";
+    // "1,000" is 7 to 12 in WebKit's offsets, "000" 9 to 12; the caret a letter early too.
+    expect(longPress(10, withinPressed(7, 12))).toEqual({
+      corrected: false,
+      node: true,
+      offsets: [7, 12],
+    });
+  });
+
+  test("leaves a selection dragged back from the pressed word to an earlier one (RR-1971)", () => {
+    webKitShifts = false;
+    // Pressing "Mindy" and dragging back to "name".
+    expect(longPress(13, withinPressed(3, 16))).toEqual({
+      corrected: false,
+      node: true,
+      offsets: [3, 16],
+    });
+  });
+
+  test.each([
+    ["The old stories", 1, true],
+    ["“The old stories", 1, true],
+    ["  The old stories", 3, true],
+    ["I had everything.", 1, true],
+    ["3.14 is pi", 1, true],
+    ["The old stories", 0, false],
+    ["The old stories", 4, false],
+    ["It cost 1,000 coins.", 8, false],
+    ["3.14 is pi", 0, false],
+    ["   ", 1, false],
+  ])(
+    "whether %p, selected from %p, starts inside its first word, after the drop cap (RR-1971): %p",
+    (text, start, inside) => {
+      const {
+        startsInsideFirstWord,
+      } = require("../src/first-letter-selection");
+      expect(startsInsideFirstWord(text, start)).toBe(inside);
+    }
+  );
+
   test("leaves a selection made long after the press", () => {
     const node = document.querySelector("#second").firstChild;
     document.caretRangeFromPoint = () => {

@@ -1230,7 +1230,29 @@ export function isHiddenText(element) {
     opacities,
     color: style.color,
     textFillColor: style.webkitTextFillColor,
+    strokeWidth: style.webkitTextStrokeWidth,
+    strokeColor: style.webkitTextStrokeColor,
+    textShadow: style.textShadow,
+    backgrounds: backgroundsAround(element),
   });
+}
+
+/**
+ * The backgrounds of `element` and of each element around it, for
+ * `drawsNoText`, read as it asks for them.
+ */
+function* backgroundsAround(element) {
+  for (let node = element; node; node = node.parentElement) {
+    const style = getComputedStyle(node);
+    yield {
+      // Books set `text` under WebKit's prefix.
+      backgroundClip: `${style.backgroundClip || ""} ${
+        style.webkitBackgroundClip || ""
+      }`,
+      backgroundImage: style.backgroundImage,
+      backgroundColor: style.backgroundColor,
+    };
+  }
 }
 
 /**

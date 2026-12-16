@@ -36,18 +36,92 @@ export const FIT_TOLERANCE = 1;
 
 /**
  * Whether text with these computed styles draws nothing: it, or an element
- * around it, is fully transparent, or its glyphs are.
+ * around it, is fully transparent, or its glyphs are and nothing else draws
+ * them.
  *
  * `opacities` are the computed `opacity` of the text's element and of each
  * element around it; `color` and `textFillColor` are the element's computed
- * `color` and `-webkit-text-fill-color` (both inherited).
+ * `color` and `-webkit-text-fill-color`, `strokeWidth` and `strokeColor` its
+ * `-webkit-text-stroke-width` and `-color`, `textShadow` its `text-shadow`
+ * (all inherited). `backgrounds` are the `backgroundClip`, `backgroundImage`
+ * and `backgroundColor` of the element and of each element around it, read
+ * only when the glyphs are transparent (an iterable, so they can be read
+ * lazily).
+ *
+ * Rally (RR-4607): transparent glyphs still draw the text when they are
+ * outlined (`-webkit-text-stroke`), cast a shadow, or show a background
+ * through them (`background-clip: text`, a title in gradient letters).
  */
-export function drawsNoText({ opacities, color, textFillColor }) {
+export function drawsNoText({
+  opacities,
+  color,
+  textFillColor,
+  strokeWidth,
+  strokeColor,
+  textShadow,
+  backgrounds = [],
+}) {
   if (opacities.some((opacity) => parseFloat(opacity) === 0)) {
     return true;
   }
   // `-webkit-text-fill-color` defaults to `currentcolor`, which computes to `color`.
-  return isTransparent(textFillColor || color);
+  if (!isTransparent(textFillColor || color)) {
+    return false;
+  }
+  if (parseFloat(strokeWidth) > 0 && !isTransparent(strokeColor || color)) {
+    return false;
+  }
+  if (castsAShadow(textShadow, color)) {
+    return false;
+  }
+  for (const background of backgrounds) {
+    if (showsThroughText(background)) {
+      return false;
+    }
+  }
+  return true;
+}
+
+/**
+ * Whether a computed `text-shadow` draws a shadow that can be seen: one of its
+ * shadows has a color that is not transparent. A shadow with no color takes
+ * the text's `color`.
+ */
+export function castsAShadow(textShadow, color) {
+  const value = (textShadow || "").trim().toLowerCase();
+  if (value === "" || value === "none") {
+    return false;
+  }
+  // Shadows are separated by commas outside a color's parentheses.
+  return value.split(/,(?![^(]*\))/).some((shadow) => {
+    const colorFunction = /[a-z-]+\([^)]*\)/.exec(shadow);
+    const shadowColor = colorFunction
+      ? colorFunction[0]
+      : shadow.replace(/-?(?:\d+\.?\d*|\.\d+)(?:[a-z]+|%)?/g, "").trim();
+    if (shadowColor === "" || shadowColor === "currentcolor") {
+      return !isTransparent(color);
+    }
+    return !isTransparent(shadowColor);
+  });
+}
+
+/**
+ * Whether an element paints its background inside its text only
+ * (`background-clip: text`), and has one: the background draws the letters.
+ */
+export function showsThroughText({
+  backgroundClip,
+  backgroundImage,
+  backgroundColor,
+}) {
+  if (!/(^|[\s,])text($|[\s,])/.test((backgroundClip || "").toLowerCase())) {
+    return false;
+  }
+  const image = (backgroundImage || "none").trim();
+  if (image !== "" && image !== "none") {
+    return true;
+  }
+  return Boolean(backgroundColor) && !isTransparent(backgroundColor);
 }
 
 /** Whether a computed CSS color is fully transparent. */
@@ -127,6 +201,10 @@ export function hiddenLinesLayout({ widest, available }) {
 // (p.8: the underline for "foodie" under the end of "the" and "food").
 // Justifying that line too (`text-align-last: justify`) spreads the words over
 // the box: in that book each lands within a few px of the printed word.
+//
+// The negative word spacing is what tells such a line from a short paragraph:
+// a one-line paragraph in a justified box as wide as a column is a last line
+// in print too, and is printed as it is set, not across the box.
 
 /**
  * A line this many times narrower than its box is not a line set to fill it:
@@ -138,12 +216,20 @@ export const MAX_JUSTIFY_STRETCH = 1.5;
 /**
  * Whether a hidden, justified block laid out on `lines` lines, reaching
  * `widest` from its box's start edge in a content box `available` wide (page
- * px, see `lineExtent`), is a line set to fill its box: its line is to be
- * justified too, though it is the last.
+ * px, see `lineExtent`), with this computed `wordSpacing` (px), is a line set
+ * to fill its box: its line is to be justified too, though it is the last.
  */
-export function justifiesItsLastLine({ lines, widest, available }) {
+export function justifiesItsLastLine({
+  lines,
+  widest,
+  available,
+  wordSpacing,
+}) {
   if (lines !== 1 || !(widest > 0) || !(available > 0)) {
     return false;
+  }
+  if (!(wordSpacing < 0)) {
+    return false; // Set as a paragraph: its line is a last line in print too.
   }
   if (widest >= available - FIT_TOLERANCE) {
     return false; // It fills its box already.
@@ -250,8 +336,12 @@ function insetsToNothing(clipPath) {
  * Whether text in this computed `font-family` is drawn as ornaments, not
  * letters: the family the book asks for first is named as an ornament font.
  * The ones after it only stand in if that font cannot be loaded.
+ *
+ * "Ornament" counts only as a word ending there ("HolyOrnaments", "Ornament
+ * Pro"): a face of "Ornamental" or "Ornamented" capitals draws letters, often a
+ * drop cap that is a word's first letter.
  */
 export function drawsOrnaments(fontFamily) {
   const first = (fontFamily || "").split(",")[0].replace(/["']/g, "").trim();
-  return /ornament|dingbat|wingding|webding|fleuron/i.test(first);
+  return /ornaments?(?![a-z])|dingbat|wingding|webding|fleuron/i.test(first);
 }
