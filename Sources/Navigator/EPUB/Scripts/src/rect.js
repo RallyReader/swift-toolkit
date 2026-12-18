@@ -215,6 +215,56 @@ export function firstLetterElementOf(node) {
 const firstLetterPattern = /^(\s*)([\p{Ps}\p{Pi}\p{Po}]*\S)/u;
 
 /**
+ * Rally (RR-2278): where the first letter of `text` lies, the punctuation before
+ * it included (`“O` in "“Okay"), as { start, end }, or null.
+ */
+export function firstLetterBounds(text) {
+  const match = firstLetterPattern.exec(text);
+  return match ? { start: match[1].length, end: match[0].length } : null;
+}
+
+/**
+ * Rally (RR-2278): the text node holding the drop cap of the paragraph whose
+ * later text is `node` (`“Okay, so…<i>definitely</i>`: the "“Okay, so…" of
+ * "definitely"), or null when `node` is in no drop-cap paragraph or holds the
+ * drop cap itself. The paragraph is the nearest element laid out as a block: an
+ * inline-block (`<span style="display: inline-block">`) is on its lines. Its
+ * drop cap may be styled on an element around it (`div.opener::first-letter`
+ * over `<div class="opener"><p>“Okay…`).
+ */
+export function firstLetterTextBefore(node) {
+  if (!node || node.nodeType !== Node.TEXT_NODE) {
+    return null;
+  }
+  for (
+    let element = node.parentElement;
+    element && element !== document.documentElement;
+    element = element.parentElement
+  ) {
+    if (isInlineLevel(element)) {
+      continue;
+    }
+    const first = firstTextNodeIn(element);
+    if (!first || first === node) {
+      return null;
+    }
+    const owner = firstLetterElementOf(first);
+    return owner && owner.contains(element) ? first : null;
+  }
+  return null;
+}
+
+/** `element` is laid out on its parent's lines, not as a block of its own. */
+function isInlineLevel(element) {
+  const display = getComputedStyle(element).display || "inline";
+  return (
+    display === "contents" ||
+    display.startsWith("inline") ||
+    display.startsWith("ruby")
+  );
+}
+
+/**
  * Rally: how many characters this WebKit's offsets in the text `node` are early
  * by: the length of its first letter when `node` starts with one drawn by
  * `::first-letter` and WebKit before iOS 27 runs (RR-6184), else 0. A selection

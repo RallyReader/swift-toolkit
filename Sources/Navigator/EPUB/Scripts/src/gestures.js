@@ -9,7 +9,11 @@ import { adjustPointToViewport } from "./rect";
 import { findNearestInteractiveElement } from "./dom";
 import { getCssSelector } from "css-selector-generator";
 import { getCurrentSelection } from "./selection";
-import { correctLongPressSelection, notePress } from "./first-letter-selection";
+import {
+  correctLongPressSelection,
+  notePress,
+  paintSelectedFirstLetters,
+} from "./first-letter-selection";
 
 let isSelecting = false;
 
@@ -51,6 +55,8 @@ window.addEventListener("DOMContentLoaded", function () {
   document.addEventListener("selectionchange", function () {
     // Rally (RR-9855): a long press in a drop cap's text may select across paragraphs.
     correctLongPressSelection();
+    // Rally (RR-2278): WebKit never paints the selection over a drop cap.
+    paintSelectedFirstLetters();
     isSelecting = !window.getSelection().isCollapsed;
   });
 
