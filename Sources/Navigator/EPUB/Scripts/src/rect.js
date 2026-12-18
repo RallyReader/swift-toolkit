@@ -227,7 +227,10 @@ export function firstLetterBounds(text) {
  * Rally (RR-2278): the text node holding the drop cap of the paragraph whose
  * later text is `node` (`“Okay, so…<i>definitely</i>`: the "“Okay, so…" of
  * "definitely"), or null when `node` is in no drop-cap paragraph or holds the
- * drop cap itself.
+ * drop cap itself. The paragraph is the nearest element laid out as a block: an
+ * inline-block (`<span style="display: inline-block">`) is on its lines. Its
+ * drop cap may be styled on an element around it (`div.opener::first-letter`
+ * over `<div class="opener"><p>“Okay…`).
  */
 export function firstLetterTextBefore(node) {
   if (!node || node.nodeType !== Node.TEXT_NODE) {
@@ -238,17 +241,27 @@ export function firstLetterTextBefore(node) {
     element && element !== document.documentElement;
     element = element.parentElement
   ) {
-    const display = getComputedStyle(element).display || "inline";
-    if (display === "inline" || display === "contents") {
+    if (isInlineLevel(element)) {
       continue;
     }
-    // The paragraph: the nearest element laid out as a block.
     const first = firstTextNodeIn(element);
-    return first && first !== node && firstLetterElementOf(first) === element
-      ? first
-      : null;
+    if (!first || first === node) {
+      return null;
+    }
+    const owner = firstLetterElementOf(first);
+    return owner && owner.contains(element) ? first : null;
   }
   return null;
+}
+
+/** `element` is laid out on its parent's lines, not as a block of its own. */
+function isInlineLevel(element) {
+  const display = getComputedStyle(element).display || "inline";
+  return (
+    display === "contents" ||
+    display.startsWith("inline") ||
+    display.startsWith("ruby")
+  );
 }
 
 /**

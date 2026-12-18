@@ -114,7 +114,8 @@ export function correctLongPressSelection(
   }
   const word = selectionOfWordAt(node, caret.startOffset);
   if (!word) {
-    return false;
+    selection.collapse(node, caret.startOffset);
+    return true;
   }
   const range = selection.getRangeAt(0);
   if (
@@ -169,66 +170,132 @@ function correctAfterFirstLetterText(selection, node, offset) {
   ) {
     return false;
   }
-  const word = wordAt(node.data, offset);
-  if (!word) {
-    return false;
+  const word = pressedTextAt(node.data, offset);
+  if (word) {
+    selection.setBaseAndExtent(node, word.start, node, word.end);
+  } else {
+    selection.collapse(node, offset);
   }
-  selection.setBaseAndExtent(node, word.start, node, word.end);
   return true;
 }
 
-/** RR-2278: the class that paints a drop cap as selected. */
-const selectedClass = "readium-rally-first-letter-selected";
+/** RR-2278: the id of the style that paints the selected drop caps. */
+const selectedStyleID = "readium-rally-first-letter-selected";
 
 /**
  * RR-2278: iOS's selection highlight over white is (204, 221, 237), this colour
- * at 20%. It is see-through, as the highlight is, over a dark theme too.
+ * at 20%. It is see-through, as the highlight is, over a dark theme too. It is a
+ * background image, so it lies over the drop cap's own background colour, if the
+ * book gives it one, rather than replacing it, and `!important` so that a book's
+ * own `::first-letter` rule cannot hide it.
  */
-const selectedStyle = `.${selectedClass}::first-letter { background-color: rgba(0, 85, 165, 0.2); }`;
+const selectedColour = "rgba(0, 85, 165, 0.2)";
+const selectedRule = `{ background-image: linear-gradient(${selectedColour}, ${selectedColour}) !important; }`;
 
 /** At most this many text nodes of a selection are looked at for drop caps. */
 const paintedNodesLimit = 500;
-
-let painted = [];
 
 /**
  * RR-2278: WebKit holds a drop cap in a selection ("“Okay" for a press on
  * "Okay") but never paints the highlight over it: only "kay" was highlighted.
  * The drop cap of each paragraph whose first letter `selection` holds gets a
  * background in the highlight's colour, until it no longer does.
+ *
+ * The paragraphs are named in a style sheet by their place in the document
+ * (`:root > :nth-child(2) > :nth-child(5)`), never marked: a class or an
+ * attribute would end up in the CSS selector of a locator made meanwhile (the
+ * reading position, `findFirstVisibleLocator`), which finds nothing once the
+ * mark is gone, and could stop a book's `[class="…"]` rule from matching.
  */
 export function paintSelectedFirstLetters(selection = window.getSelection()) {
   const elements =
     selection && selection.rangeCount === 1 && !selection.isCollapsed
       ? selectedFirstLetterElements(selection.getRangeAt(0))
       : [];
-  for (const element of painted) {
-    if (!elements.includes(element)) {
-      element.classList.remove(selectedClass);
+  const rules = elements
+    .map((element) => `${placeSelector(element)}::first-letter ${selectedRule}`)
+    .join("\n");
+  let style = document.getElementById(selectedStyleID);
+  if (!style) {
+    if (!rules) {
+      return;
     }
+    style = document.createElement("style");
+    style.id = selectedStyleID;
+    document.head.appendChild(style);
   }
-  if (elements.length > 0) {
-    addSelectedStyle();
+  if (style.textContent !== rules) {
+    style.textContent = rules;
   }
-  for (const element of elements) {
-    element.classList.add(selectedClass);
-  }
-  painted = elements;
 }
 
-/** The elements whose `::first-letter` drop cap `range` holds. */
+/** A selector of `element` by its place under the root: `:root > :nth-child(2)`. */
+function placeSelector(element) {
+  const steps = [];
+  for (
+    let current = element;
+    current && current !== document.documentElement;
+    current = current.parentElement
+  ) {
+    let place = 1;
+    for (
+      let sibling = current.previousElementSibling;
+      sibling;
+      sibling = sibling.previousElementSibling
+    ) {
+      place += 1;
+    }
+    steps.unshift(`:nth-child(${place})`);
+  }
+  return [":root", ...steps].join(" > ");
+}
+
+/**
+ * The elements whose `::first-letter` drop cap `range` holds, from the text
+ * nodes in the range: from its start, at most `paintedNodesLimit` of them.
+ */
 function selectedFirstLetterElements(range) {
-  const elements = [];
   const root = range.commonAncestorContainer;
+  if (root.nodeType === Node.TEXT_NODE) {
+    return holdsFirstLetterOf(range, root) ? [firstLetterElementOf(root)] : [];
+  }
+  const elements = [];
   const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
-  let node = root.nodeType === Node.TEXT_NODE ? root : walker.nextNode();
-  for (let seen = 0; node && seen < paintedNodesLimit; seen += 1) {
-    if (range.intersectsNode(node) && holdsFirstLetterOf(range, node)) {
+  let node = firstTextNodeOf(range, walker);
+  for (
+    let seen = 0;
+    node && seen < paintedNodesLimit && range.intersectsNode(node);
+    seen += 1
+  ) {
+    if (holdsFirstLetterOf(range, node)) {
       elements.push(firstLetterElementOf(node));
     }
-    node = node === root ? null : walker.nextNode();
+    node = walker.nextNode();
   }
   return elements;
+}
+
+/**
+ * The first text node at or after `range`'s start, under the walker's root;
+ * `walker` is left on it.
+ */
+function firstTextNodeOf(range, walker) {
+  const container = range.startContainer;
+  if (container.nodeType === Node.TEXT_NODE) {
+    walker.currentNode = container;
+    return container;
+  }
+  const child = container.childNodes[range.startOffset];
+  walker.currentNode = child || container;
+  if (child && child.nodeType === Node.TEXT_NODE) {
+    return child;
+  }
+  let node = walker.nextNode();
+  // From after the container's last child: past the text inside it.
+  while (!child && node && container.contains(node)) {
+    node = walker.nextNode();
+  }
+  return node;
 }
 
 /**
@@ -252,16 +319,6 @@ function holdsFirstLetterOf(range, node) {
     range.endContainer !== node ||
     range.endOffset > (shifted ? 0 : letter.start);
   return startsBefore && endsAfter;
-}
-
-function addSelectedStyle() {
-  if (document.getElementById(selectedClass)) {
-    return;
-  }
-  const style = document.createElement("style");
-  style.id = selectedClass;
-  style.textContent = selectedStyle;
-  document.head.appendChild(style);
 }
 
 /**
@@ -289,9 +346,10 @@ export function startsInsideFirstWord(text, start) {
 
 /**
  * The offsets, as this WebKit takes them, of a selection of the word at
- * `offset` (a caret's, in WebKit's offsets) in the text `node`, or null when
- * there is no word there. A caret on the first letter or the punctuation
- * before it (RR-2278: the "“" of "“Okay") is on the word that letter starts.
+ * `offset` (a caret's, in WebKit's offsets) in the text `node` (or what
+ * `pressedTextAt` takes in its place), or null when the text is only spaces. A
+ * caret on the first letter or the punctuation before it (RR-2278: the "“" of
+ * "“Okay") is on the word that letter starts.
  */
 export function selectionOfWordAt(node, offset) {
   const shift = firstLetterShift(node);
@@ -300,7 +358,7 @@ export function selectionOfWordAt(node, offset) {
   if (letter && index < letter.end) {
     index = letter.end - 1;
   }
-  const word = wordAt(node.data, index);
+  const word = pressedTextAt(node.data, index);
   if (!word) {
     return null;
   }
@@ -314,6 +372,33 @@ export function selectionOfWordAt(node, offset) {
   }
   const end = Math.max(start + 1, word.end - shift);
   return { start, end };
+}
+
+/**
+ * What a long press at `offset` in `text` selects, as { start, end }: the word
+ * at or just before it (`wordAt`); else, on punctuation ("…", "—"), that
+ * character; else, on a space, the next word, or the one before it. Null when
+ * `text` is only spaces.
+ */
+export function pressedTextAt(text, offset) {
+  const word = wordAt(text, offset);
+  if (word) {
+    return word;
+  }
+  const index = Math.max(0, Math.min(offset, text.length - 1));
+  if (index < text.length && /\S/.test(text[index])) {
+    return { start: index, end: index + 1 };
+  }
+  const next = text.slice(index).search(/\S/);
+  if (next !== -1) {
+    return pressedTextAt(text, index + next);
+  }
+  for (let before = index - 1; before >= 0; before -= 1) {
+    if (/\S/.test(text[before])) {
+      return pressedTextAt(text, before);
+    }
+  }
+  return null;
 }
 
 /** The word of `text` at or just before `offset`, as { start, end }, or null. */

@@ -643,6 +643,16 @@ describe("the word at a caret", () => {
     expect(wordAt(text, 18)).toEqual({ start: 16, end: 23 }); // "Mindy's"
     expect(wordAt(text, 15)).toBeNull(); // the space after the comma
   });
+
+  test("that is on no word takes the punctuation, else the nearest word", () => {
+    const { pressedTextAt } = require("../src/first-letter-selection");
+    const text = "so — then  now";
+    expect(pressedTextAt(text, 1)).toEqual({ start: 0, end: 2 }); // "so"
+    expect(pressedTextAt(text, 3)).toEqual({ start: 3, end: 4 }); // "—"
+    expect(pressedTextAt(text, 10)).toEqual({ start: 11, end: 14 }); // between two spaces: "now"
+    expect(pressedTextAt("so  ", 3)).toEqual({ start: 0, end: 2 }); // trailing spaces: "so"
+    expect(pressedTextAt("   ", 1)).toBeNull();
+  });
 });
 
 // RR-2278: "Camp Cretaceous, Volume Four" (9780593430712), chapter one. The drop cap is "“O" (the
@@ -786,6 +796,51 @@ describe("a long press in a drop-cap paragraph that opens with a quote", () => {
     expect(result.offsets).toEqual([0, 10]);
   });
 
+  test("from iOS 27, on a later text selects the pressed word when the drop cap is styled around the paragraph", () => {
+    webKitShifts = false;
+    document.body.innerHTML =
+      '<div class="drop"><p id="quote">“Okay, so…<i>definitely</i> not.</p></div>';
+    const node = italicText();
+    expect(longPress(node, 5, textRange(quoteText(), 1, node, 5))).toEqual({
+      corrected: true,
+      node,
+      offsets: [0, 10],
+    });
+  });
+
+  test("from iOS 27, on a later text in an inline-block selects the pressed word", () => {
+    webKitShifts = false;
+    document.body.innerHTML =
+      '<p class="drop" id="quote">“Okay, so…<span style="display: inline-block">definitely</span> not.</p>';
+    const node = document.querySelector("#quote span").firstChild;
+    expect(longPress(node, 5, textRange(quoteText(), 1, node, 5))).toEqual({
+      corrected: true,
+      node,
+      offsets: [0, 10],
+    });
+  });
+
+  test("from iOS 27, on a space of a later text selects the next word, not the text from the drop cap", () => {
+    webKitShifts = false;
+    const node = document.querySelector("#quote i").nextSibling; // " not Costa Rica."
+    expect(longPress(node, 0, textRange(quoteText(), 1, node, 0))).toEqual({
+      corrected: true,
+      node,
+      offsets: [1, 4],
+    });
+  });
+
+  test("from iOS 27, on a space of the drop cap's text selects the next word, not the heading", () => {
+    webKitShifts = false;
+    const node = quoteText(); // "“Okay, so…": the space after the comma
+    const heading = document.querySelector("#heading");
+    expect(longPress(node, 6, textRange(heading, 1, node, 6))).toEqual({
+      corrected: true,
+      node,
+      offsets: [7, 9],
+    });
+  });
+
   test("leaves a selection in a paragraph without a drop cap", () => {
     webKitShifts = false;
     document.body.innerHTML = "<p>“Okay, so…<i>definitely</i> not.</p>";
@@ -808,7 +863,7 @@ describe("a long press in a drop-cap paragraph that opens with a quote", () => {
 
 // RR-2278: WebKit never paints the selection highlight over a `::first-letter` drop cap.
 describe("a drop cap in the selection", () => {
-  const selectedClass = "readium-rally-first-letter-selected";
+  const styleID = "readium-rally-first-letter-selected";
 
   function paint(range) {
     const {
@@ -836,8 +891,19 @@ describe("a drop cap in the selection", () => {
       '<p class="drop" id="second">My name is Mindy.</p>';
   });
 
+  /** The elements the paint style's rules name. */
+  function paintedElements() {
+    const style = document.getElementById(styleID);
+    if (!style || !style.textContent) {
+      return [];
+    }
+    return style.textContent
+      .split("\n")
+      .map((rule) => document.querySelector(rule.split("::first-letter")[0]));
+  }
+
   const isPainted = (id) =>
-    document.getElementById(id).classList.contains(selectedClass);
+    paintedElements().includes(document.getElementById(id));
 
   test("from iOS 27, is painted while the selection holds it, from the quote", () => {
     webKitShifts = false;
@@ -845,7 +911,7 @@ describe("a drop cap in the selection", () => {
     const repaint = paint(textRange(node, 0, node, 5));
     expect(isPainted("first")).toBe(true);
     expect(isPainted("second")).toBe(false);
-    expect(document.getElementById(selectedClass).textContent).toContain(
+    expect(document.getElementById(styleID).textContent).toContain(
       "::first-letter"
     );
 
@@ -872,6 +938,47 @@ describe("a drop cap in the selection", () => {
     const node = document.querySelector("#first i").firstChild;
     paint(textRange(node, 0, node, 10));
     expect(isPainted("first")).toBe(false);
+  });
+
+  test("leaves the paragraph's class and attributes as the book has them", () => {
+    // A mark would end up in the CSS selector of a locator made meanwhile.
+    webKitShifts = false;
+    const paragraph = document.querySelector("#first");
+    const before = paragraph.outerHTML;
+    paint(textRange(paragraph.firstChild, 0, paragraph.firstChild, 5));
+    expect(isPainted("first")).toBe(true);
+    expect(paragraph.outerHTML).toBe(before);
+  });
+
+  test("lies over the drop cap's own background, and wins over the book's rules", () => {
+    webKitShifts = false;
+    const node = document.querySelector("#first").firstChild;
+    paint(textRange(node, 0, node, 5));
+    const rule = document.getElementById(styleID).textContent;
+    expect(rule).toContain("background-image: linear-gradient(");
+    expect(rule).toContain("!important");
+    expect(rule).not.toContain("background-color");
+  });
+
+  test("is painted far into a long selection", () => {
+    webKitShifts = false;
+    document.body.innerHTML =
+      "<span>x</span>".repeat(600) +
+      '<p class="drop" id="late">My name is Mindy.</p>';
+    const spans = document.querySelectorAll("span");
+    const end = document.querySelector("#late").firstChild;
+    paint(textRange(spans[598].firstChild, 0, end, 7));
+    expect(isPainted("late")).toBe(true);
+  });
+
+  test("is painted for a selection from after an element's last child", () => {
+    webKitShifts = false;
+    document.body.innerHTML =
+      '<div id="before"><span>x</span></div>' +
+      '<p class="drop" id="after">My name is Mindy.</p>';
+    const end = document.querySelector("#after").firstChild;
+    paint(textRange(document.querySelector("#before"), 1, end, 7));
+    expect(isPainted("after")).toBe(true);
   });
 
   test("is painted in each paragraph a selection runs through", () => {
