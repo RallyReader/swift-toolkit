@@ -130,7 +130,7 @@ final class EPUBFixedSpreadView: EPUBSpreadView {
     }
 
     override func evaluateScript(_ script: String, inHREF href: AnyURL? = nil) async -> Result<Any, any Error> {
-        return await super.evaluateScript(Self.wrapperScript(script, inHREF: href))
+        await super.evaluateScript(Self.wrapperScript(script, inHREF: href))
     }
 
     override func evaluateScriptNow(_ script: String, inHREF href: AnyURL? = nil) async -> Result<Any, any Error> {

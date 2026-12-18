@@ -65,8 +65,7 @@ class HTMLResourceContentExtractor: ResourceContentExtractor {
                         .replacingOccurrences(of: "&(?:amp|#0*38|#[xX]0*26);", with: "ampToand", options: .regularExpression)
                         .replacingOccurrences(of: "&(?:lt|#0*60|#[xX]0*3[cC]);", with: "rallylessthan", options: .regularExpression)
                         .replacingOccurrences(of: "&(?:gt|#0*62|#[xX]0*3[eE]);", with: "rallygreaterthan", options: .regularExpression)
-                        .replacingOccurrences(of: "&quot;", with: "rallyquote")
-                    )
+                        .replacingOccurrences(of: "&quot;", with: "rallyquote"))
 
                     // First try to parse a valid XML document, then fallback on SwiftSoup, which is slower.
                     let text = parse(xml: unescapedContent)
@@ -276,7 +275,6 @@ class HTMLResourceContentExtractor: ResourceContentExtractor {
         }
     }
 
-
     /// Parse the HTML resource with SwiftSoup.
     ///
     /// This may be slow but will recover from broken HTML documents.
@@ -426,7 +424,7 @@ extension HTMLResourceContentExtractor {
                 .replacingOccurrences(of: "<[^>]*>", with: "", options: .regularExpression)
                 .replacingOccurrences(of: "&[#A-Za-z0-9]+;", with: "x", options: .regularExpression)
             guard
-                (1...2).contains(content.count),
+                (1 ... 2).contains(content.count),
                 content.first?.isWhitespace == false, content.last?.isWhitespace == false,
                 let fontSize = Self.number(in: attributes, pattern: #"font-size\s*[=:]\s*"?\s*(-?[0-9.]+)"#),
                 fontSize > 0,
@@ -434,8 +432,8 @@ extension HTMLResourceContentExtractor {
             else {
                 return nil
             }
-            self.x = origin.x
-            self.y = origin.y
+            x = origin.x
+            y = origin.y
             self.fontSize = fontSize
         }
 

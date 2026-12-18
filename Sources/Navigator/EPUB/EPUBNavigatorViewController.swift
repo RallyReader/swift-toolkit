@@ -909,7 +909,7 @@ open class EPUBNavigatorViewController: InputObservableViewController,
             completion(result)
         }
         Task {
-            answer(await spreadView.evaluateScriptWhenReady(script, inHREF: href))
+            await answer(spreadView.evaluateScriptWhenReady(script, inHREF: href))
         }
         DispatchQueue.main.asyncAfter(deadline: .now() + 10) {
             answer(.failure(EPUBError.spreadNotLoaded))
@@ -1248,7 +1248,6 @@ open class EPUBNavigatorViewController: InputObservableViewController,
     /// Decoration group callbacks, indexed by the group name.
     private var decorationCallbacks: [DecorationGroup: [DecorableNavigator.OnActivatedCallback]] = [:]
 
-
     public func supports(decorationStyle style: Decoration.Style.Id) -> Bool {
         config.decorationTemplates.keys.contains(style)
     }
@@ -1312,9 +1311,9 @@ open class EPUBNavigatorViewController: InputObservableViewController,
     }
 
     public func remove(decoration: Decoration, in group: DecorationGroup) {
-        var groupDecorations = self.decorations[group]
+        var groupDecorations = decorations[group]
         groupDecorations?.removeAll { $0.decoration.id == decoration.id }
-        self.decorations[group] = groupDecorations
+        decorations[group] = groupDecorations
 
         let script = "requestAnimationFrame(function () { readium.getDecorations('\(group)').clearEnhanced('\(decoration.id)'); });"
         evaluateDecorationScript(script, in: loadedSpreadViewForHREF(publication.normalizeLocator(decoration.locator).href))

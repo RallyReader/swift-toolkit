@@ -17,6 +17,8 @@ class ReadiumCSSTests: XCTestCase {
         .stylesheetLink(href: "https://readium/assets/\(folder)ReadiumCSS-before.css", prepend: true)
     }
 
+    /// Rally: never injected. A book without styles keeps WebKit's own paragraph styles, as in the 2.x fork
+    /// (`ReadiumCSS.injections`, "no Readium CSS default stylesheet for books without styles").
     func cssDefault(folder: String = "") -> HTMLInjection {
         .stylesheetLink(href: "https://readium/assets/\(folder)ReadiumCSS-default.css")
     }
@@ -51,7 +53,6 @@ class ReadiumCSSTests: XCTestCase {
             [
                 viewportMeta,
                 cssBefore(),
-                cssDefault(),
                 cssAfter(),
                 audioFix,
                 .styleAttribute(on: .html, css: ""),
@@ -59,6 +60,18 @@ class ReadiumCSSTests: XCTestCase {
                 .dirAttribute(on: .body, rtl: false),
             ]
         )
+    }
+
+    /// Rally: not for a book without styles either.
+    func testNoDefaultStylesheetWithoutPublicationStyles() {
+        let css = ReadiumCSS(
+            layout: CSSLayout(),
+            rsProperties: CSSRSProperties(),
+            userProperties: CSSUserProperties(),
+            baseURL: baseURL
+        )
+
+        XCTAssertFalse(try css.injections(for: html).contains(cssDefault()))
     }
 
     func testInjectionsWithPublicationStyles() {
@@ -129,7 +142,6 @@ class ReadiumCSSTests: XCTestCase {
             [
                 viewportMeta,
                 cssBefore(),
-                cssDefault(),
                 cssAfter(),
                 audioFix,
                 .styleAttribute(on: .html, css: """
@@ -158,7 +170,6 @@ class ReadiumCSSTests: XCTestCase {
             [
                 viewportMeta,
                 cssBefore(folder: "rtl/"),
-                cssDefault(folder: "rtl/"),
                 cssAfter(folder: "rtl/"),
                 audioFix,
                 .styleAttribute(on: .html, css: ""),
@@ -181,7 +192,6 @@ class ReadiumCSSTests: XCTestCase {
             [
                 viewportMeta,
                 cssBefore(folder: "cjk-horizontal/"),
-                cssDefault(folder: "cjk-horizontal/"),
                 cssAfter(folder: "cjk-horizontal/"),
                 audioFix,
                 .styleAttribute(on: .html, css: ""),
@@ -204,7 +214,6 @@ class ReadiumCSSTests: XCTestCase {
             [
                 viewportMeta,
                 cssBefore(folder: "cjk-vertical/"),
-                cssDefault(folder: "cjk-vertical/"),
                 cssAfter(folder: "cjk-vertical/"),
                 audioFix,
                 .styleAttribute(on: .html, css: ""),
@@ -232,7 +241,6 @@ class ReadiumCSSTests: XCTestCase {
             [
                 viewportMeta,
                 cssBefore(),
-                cssDefault(),
                 cssAfter(),
                 audioFix,
                 .styleAttribute(on: .html, css: ""),
@@ -263,7 +271,6 @@ class ReadiumCSSTests: XCTestCase {
             [
                 viewportMeta,
                 cssBefore(),
-                cssDefault(),
                 cssAfter(),
                 audioFix,
                 .styleAttribute(on: .html, css: ""),
@@ -292,7 +299,6 @@ class ReadiumCSSTests: XCTestCase {
             [
                 viewportMeta,
                 cssBefore(),
-                cssDefault(),
                 cssAfter(),
                 audioFix,
                 .styleAttribute(on: .html, css: ""),
@@ -316,7 +322,6 @@ class ReadiumCSSTests: XCTestCase {
             [
                 viewportMeta,
                 cssBefore(),
-                cssDefault(),
                 cssAfter(),
                 audioFix,
                 .styleAttribute(on: .html, css: ""),
@@ -346,7 +351,6 @@ class ReadiumCSSTests: XCTestCase {
             [
                 viewportMeta,
                 cssBefore(),
-                cssDefault(),
                 cssAfter(),
                 audioFix,
                 .styleAttribute(on: .html, css: ""),
@@ -379,7 +383,7 @@ class ReadiumCSSTests: XCTestCase {
             <html xml:lang="fr" dir="ltr" style="" xmlns="http://www.w3.org/1999/xhtml">
                 <head><link rel="stylesheet" href="https://readium/assets/ReadiumCSS-before.css" type="text/css"/>
                     <title>Publication</title>
-                <meta name="viewport" content="width=device-width, height=device-height, initial-scale=1.0"/><link rel="stylesheet" href="https://readium/assets/ReadiumCSS-default.css" type="text/css"/><link rel="stylesheet" href="https://readium/assets/ReadiumCSS-after.css" type="text/css"/><style type="text/css">audio[controls] { width: revert; height: revert; }</style></head>
+                <meta name="viewport" content="width=device-width, height=device-height, initial-scale=1.0"/><link rel="stylesheet" href="https://readium/assets/ReadiumCSS-after.css" type="text/css"/><style type="text/css">audio[controls] { width: revert; height: revert; }</style></head>
                 <body dir="ltr" lang="fr"></body>
             </html>
             """
